@@ -1,0 +1,6 @@
+{
+  "name": "Nilai Sumatif — SMP Darul Lughah Wal Karomah",
+  "description": "Aplikasi web mobile-first untuk input nilai sumatif akhir tahun, perhitungan nilai akhir dan remidi otomatis, leger kelas, ekspor Excel, serta pengingat WhatsApp WAHA.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

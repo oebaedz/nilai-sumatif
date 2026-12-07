@@ -1,0 +1,182 @@
+PRD: Aplikasi Nilai Sumatif
+
+SMP Darul Lughah Wal Karomah · Versi 1.0 · Desember 2026
+
+1. Ringkasan
+
+Aplikasi web mobile-first untuk input nilai sumatif akhir tahun semua kelas (7A sampai 9B). Guru masuk dengan memilih nama dan PIN 4 digit, mengisi RT dan RPH, lalu nilai akhir, penanda remidi, leger, dan kelengkapan terhitung otomatis. Pengingat dikirim lewat WhatsApp (WAHA). Menggantikan workbook Excel per kelas yang harus disalin, diatur, dan direkap berulang kali.
+
+2. Masalah
+
+- Satu file Excel hanya melayani satu kelas aktif. Banyak kelas berarti banyak file.
+- Guru yang mengajar lintas kelas harus membuka dan mengisi banyak file.
+- Rekap lintas kelas dilakukan manual.
+- File bergantung pada link eksternal OneDrive yang hanya bisa diperbarui dari satu komputer.
+- Rumus FILTER, XLOOKUP, dan UNIQUE butuh Excel 365 atau 2021.
+
+3. Tujuan dan Bukan Tujuan
+
+Tujuan
+
+- Satu sistem untuk semua kelas dan mapel, tanpa salinan file.
+- Guru mengisi nilai dari HP, cukup memilih kelas dan mapel.
+- Nilai akhir, remidi, leger, dan status kelengkapan terhitung otomatis.
+- Guru hanya bisa mengisi nilai mapel dan kelas yang diampunya.
+- Guru dan wali kelas diingatkan lewat WhatsApp tanpa admin menghubungi satu per satu.
+
+Bukan tujuan (ditunda)
+
+- Rapor, ranking, dan predikat.
+- Grafik dan dashboard.
+- Beberapa sumatif atau pengelolaan tahun ajaran (aplikasi hanya melayani satu sumatif).
+- Nilai remidi (hanya penanda dan daftar siswa).
+- Riwayat perubahan nilai.
+
+4. Pengguna dan Peran
+
+| Peran | Kebutuhan utama |
+| Guru | Melihat kelas dan mapel yang diampu, mengisi RT dan RPH |
+| Wali kelas | Melihat leger dan kelengkapan kelasnya. Setelah input ditutup, boleh mengedit nilai kelasnya |
+| Admin | Impor data, atur KKM dan pemetaan guru, kelola akun dan PIN, buka/tutup input, kirim notifikasi, melihat dan mengedit semua kelas |
+
+Peran di sistem hanya dua: guru dan admin. Wali kelas adalah guru yang punya penanda kelas wali.
+
+5. Aturan Nilai
+
+| Komponen | Sumber | Pengisi |
+| SAS | Nilai asli SAS, diimpor | Admin (guru hanya melihat) |
+| RT | Rata-rata tugas, diketik langsung | Guru |
+| RPH | Rata-rata penilaian harian, diketik langsung | Guru |
+| Nilai akhir | Rata-rata SAS, RT, dan RPH | Otomatis |
+
+Nilai akhir = round((SAS + RT + RPH) / 3)
+
+- Bobot sama, hasil dibulatkan ke bilangan bulat. Nilai akhir kosong sampai SAS, RT, dan RPH terisi.
+- P2AT hanya memakai SAS: nilai akhir sama dengan SAS, tanpa RT, RPH, dan guru pengampu.
+- KKM ditetapkan admin per mapel dan berlaku sama untuk semua kelas.
+- Siswa dengan nilai akhir di bawah KKM mapelnya ditandai remidi.
+- Validasi input: angka 0 sampai 100, boleh dikosongkan.
+- Mapel dinyatakan lengkap bila RT dan RPH terisi untuk seluruh siswa kelas itu (P2AT: SAS terisi).
+
+6. Fitur Inti
+
+Semua layar dirancang mobile-first: layar HP sekitar 360 px tanpa geser horizontal, tombol dan sel input cukup besar untuk jempol, keypad angka muncul saat mengisi nilai.
+
+F1. Login
+
+- Halaman login: pilih nama guru dari daftar, lalu masukkan PIN 4 digit.
+- Salah PIN 5 kali, akun terkunci dan layar menampilkan pesan agar menghubungi admin. Admin membuka kunci dan mereset PIN.
+- Akun dan PIN hanya dibuat admin. Tidak ada pendaftaran mandiri.
+
+F2. Pilih kelas dan mapel
+
+- Setelah login, guru melihat kartu "Kelas + Mapel" yang diampu, lengkap dengan status isian.
+- Ketuk kartu untuk masuk ke layar input nilai.
+
+F3. Input nilai
+
+- Daftar siswa: No, Nama, SAS (tampil saja), RT, RPH, Nilai akhir (otomatis).
+- Di HP, setiap siswa tampil sebagai baris ringkas dengan dua kolom input (RT dan RPH).
+- Siswa di bawah KKM diberi tanda remidi.
+- Simpan otomatis per sel dengan indikator "tersimpan".
+- Jika input ditutup, guru hanya bisa melihat.
+
+F4. Leger dan remidi
+
+- Pilih kelas. Tampil tabel siswa × mapel berisi nilai akhir.
+- Sel di bawah KKM diberi warna remidi, sel kosong diberi warna lain.
+- Ketuk sel untuk melihat SAS, RT, dan RPH.
+- Daftar siswa remidi per kelas dan per mapel.
+- Tombol Ekspor Excel.
+
+F5. Rekap kelengkapan
+
+- Per kelas: status tiap mapel "Lengkap" atau "Belum" beserta jumlah siswa yang belum terisi.
+- Per siswa: jumlah mapel yang sudah terisi dari total.
+- Ringkasan admin: tabel kelas × mapel dengan tanda centang/silang untuk semua kelas.
+
+F6. Notifikasi WhatsApp (WAHA)
+
+Memakai edge function WAHA yang sudah ada. Pengiriman dipicu manual oleh admin lewat tombol, belum terjadwal otomatis.
+
+| Penerima | Isi pesan | Tombol admin |
+| Guru | Pengingat kelas dan mapel yang nilainya belum lengkap | Kirim pengingat |
+| Wali kelas | Kabar bahwa semua mapel kelasnya sudah lengkap | Kirim kabar lengkap |
+| Admin | Ringkasan kelengkapan semua kelas | Kirim ringkasan |
+
+Nomor WhatsApp tiap guru disimpan di data akun dan diisi lewat impor.
+
+F7. Admin
+
+- Impor lewat tempel TSV: salin dari Excel, tempel di kotak teks, lihat pratinjau dan hasil validasi, lalu konfirmasi.
+- Tiga jenis impor:
+  1. Siswa dan SAS semua mapel (format lebar seperti dbMain: Kelas, Nama Siswa, lalu satu kolom per mapel).
+  2. Pemetaan guru, kelas, dan mapel.
+  3. Daftar guru: nama, nomor WhatsApp, PIN awal, peran, kelas wali.
+- Impor ulang mengenali siswa dari Kelas + Nama, memperbarui SAS, dan tidak menghapus RT dan RPH.
+- Atur KKM per mapel.
+- Kelola akun guru: tambah, nonaktifkan, reset PIN, buka kunci.
+- Saklar buka/tutup input untuk sumatif yang berjalan.
+
+7. Alur Utama
+
+1. Admin menempel data siswa, SAS, pemetaan guru, dan daftar guru, mengatur KKM, lalu membuka input.
+2. Guru login dengan nama dan PIN, memilih kelas dan mapel, mengisi RT dan RPH dari HP.
+3. Wali kelas dan admin memantau leger, remidi, dan kelengkapan. Admin mengirim pengingat WhatsApp bila perlu.
+4. Admin menutup input. Wali kelas dan admin masih bisa memperbaiki nilai, lalu ekspor leger ke Excel.
+
+8. Model Data
+
+| Tabel | Kolom utama |
+| profiles | id, nama, role (admin / guru), kelas_wali (opsional), nomor_wa, pin_hash, gagal_login, terkunci, aktif |
+| siswa | id, nama, kelas |
+| mapel | id, nama, urutan, kkm, hanya_sas (true untuk P2AT) |
+| guru_mapel | guru_id, kelas, mapel_id |
+| nilai | siswa_id, mapel_id, sas, rt, rph, diubah_pada |
+| pengaturan | input_dibuka (true/false) |
+
+Mapel: PAI, Aswaja, B. Arab, PKn, PJOK, B. Inggris, B. Indonesia, IPS, Matematika, IPA, Bahasa Daerah, P2AT. Nilai akhir, status remidi, leger, dan rekap dihitung lewat view atau query, bukan disimpan.
+
+9. Aturan Akses
+
+- Guru: baca siswa kelasnya. Ubah RT dan RPH hanya untuk pasangan kelas + mapel di guru_mapel, dan hanya saat input dibuka.
+- Wali kelas: baca leger kelasnya. Saat input ditutup, boleh mengubah RT dan RPH semua mapel kelasnya.
+- Admin: akses penuh, termasuk SAS, KKM, dan pengaturan, baik input dibuka maupun ditutup.
+- Diterapkan di database dengan Row Level Security Supabase, bukan hanya di tampilan.
+- PIN diverifikasi di sisi server (edge function) dan disimpan dalam bentuk hash, bukan teks biasa.
+
+10. Teknologi
+
+- Frontend: Vite + React, responsive mobile-first, dapat dipasang ke layar utama HP (PWA).
+- Backend: Supabase (Postgres, RLS, edge function untuk login PIN).
+- Notifikasi: WAHA melalui edge function yang sudah ada.
+- Hosting: Vercel, deploy otomatis dari GitHub.
+- Domain: subdomain sekolah, misalnya nilai.<domain-sekolah>.
+
+11. Kriteria Keberhasilan
+
+- Seluruh guru mengisi nilai lewat HP tanpa file Excel pada sumatif berikutnya.
+- Admin tidak lagi membuat salinan atau merekap manual.
+- Status kelengkapan dan daftar remidi terlihat kurang dari 1 menit setelah input terakhir.
+- Tidak ada kejadian guru mengubah nilai di luar kelas atau mapelnya.
+- Pengingat WhatsApp terkirim ke guru yang nilainya belum lengkap dengan satu klik admin.
+
+12. Tahapan
+
+| Tahap | Isi | Hasil |
+| 1 | Skema database, impor TSV, login nama + PIN | Data siswa dan guru siap, login jalan |
+| 2 | Pilih kelas/mapel, input RT dan RPH, nilai akhir, KKM | Guru bisa mengisi dari HP |
+| 3 | Leger, remidi, kelengkapan, buka/tutup input, akses wali kelas | Pemantauan jalan |
+| 4 | Notifikasi WAHA, ekspor Excel, domain, uji coba 1 kelas lalu semua | Rilis |
+
+13. Risiko
+
+| Risiko | Penanganan |
+| Guru kesulitan beradaptasi | Tampilan sederhana di HP, panduan singkat, uji coba satu kelas dulu |
+| PIN 4 digit mudah ditebak | Kunci akun setelah 5 kali salah, PIN di-hash, reset oleh admin |
+| Data tempel TSV salah format | Pratinjau dan validasi sebelum konfirmasi impor |
+| Internet sekolah tidak stabil | Simpan otomatis dengan penanda status, ekspor Excel sebagai cadangan |
+| Nomor WhatsApp salah atau pesan gagal terkirim | Admin melihat status kirim per penerima dan bisa mengirim ulang |
+| Salah akses nilai | RLS di database dan uji skenario per peran |
+
+
