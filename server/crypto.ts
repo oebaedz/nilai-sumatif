@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type {UserRole} from '../src/types.ts';
+import type {UserRole} from '../src/types';
 
 const EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
 

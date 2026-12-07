@@ -17,15 +17,15 @@ import type {
   UserRole,
   WahaPreviewRecipient,
   WahaTargetType,
-} from './src/types.ts';
+} from './src/types';
 import {
   computeNilaiAkhir,
   isInputLengkap,
   isRemidi,
   normalizeName,
   parseScoreValue,
-} from './server/calculations.ts';
-import {hashPin, signSessionToken, verifyPin, verifySessionToken} from './server/crypto.ts';
+} from './server/calculations';
+import {hashPin, signSessionToken, verifyPin, verifySessionToken} from './server/crypto';
 import {
   dbBatchInsertSiswa,
   dbBatchUpsertNilai,
@@ -61,13 +61,13 @@ import {
   dbUpsertKelas,
   dbUpsertMapel,
   dbUpsertNilai,
-} from './server/dataBridge.ts';
+} from './server/dataBridge';
 import {
   checkSystemStatus,
   getDefaultWahaFunctionName,
   getSupabaseAdmin,
-} from './server/supabaseClient.ts';
-import {normalizeWaNumber, sendWahaViaSupabaseEdge} from './server/waha.ts';
+} from './server/supabaseClient';
+import {normalizeWaNumber, sendWahaViaSupabaseEdge} from './server/waha';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

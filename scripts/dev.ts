@@ -1,6 +1,6 @@
 import express from 'express';
 import {createServer as createViteServer} from 'vite';
-import apiApp from '../server.ts';
+import apiApp from '../server';
 
 async function startDevServer() {
   const devApp = express();
