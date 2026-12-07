@@ -1,3 +1,3 @@
-import app from '../server';
+import { createApiApp } from '../server/app.js';
 
 export default app;
