@@ -1,6 +1,17 @@
 import {createClient, type SupabaseClient} from '@supabase/supabase-js';
 import type {SystemStatus} from '../src/types.ts';
 
+export const SB_TABLES = {
+  kelas: 'smf_kelas',
+  mapel: 'smf_mapel',
+  profiles: 'smf_profiles',
+  siswa: 'smf_siswa',
+  guru_mapel: 'smf_guru_mapel',
+  nilai: 'smf_nilai',
+  pengaturan: 'smf_pengaturan',
+  wa_logs: 'smf_wa_logs',
+} as const;
+
 let cachedClient: SupabaseClient | null = null;
 let cachedKeySignature = '';
 
@@ -74,7 +85,10 @@ export async function checkSystemStatus(): Promise<SystemStatus> {
   }
 
   try {
-    const {error: settingsError} = await supabase.from('pengaturan').select('id').limit(1);
+    const {error: settingsError} = await supabase
+      .from(SB_TABLES.pengaturan)
+      .select('id')
+      .limit(1);
 
     if (settingsError) {
       return {
@@ -89,7 +103,7 @@ export async function checkSystemStatus(): Promise<SystemStatus> {
     }
 
     const {count, error: adminError} = await supabase
-      .from('profiles')
+      .from(SB_TABLES.profiles)
       .select('id', {count: 'exact', head: true})
       .eq('role', 'admin')
       .eq('aktif', true);

@@ -17,6 +17,7 @@ import {
   getDefaultWahaFunctionName,
   getSupabaseAdmin,
   isLocalMode,
+  SB_TABLES,
 } from './supabaseClient.ts';
 
 export interface DbProfileRow extends ProfilePublic {
@@ -74,7 +75,7 @@ export async function dbGetPengaturan(): Promise<PengaturanData> {
     return localDb.pengaturan;
   }
   const supabase = getSupabaseAdmin()!;
-  const {data, error} = await supabase.from('pengaturan').select('*').eq('id', 1).maybeSingle();
+  const {data, error} = await supabase.from(SB_TABLES.pengaturan).select('*').eq('id', 1).maybeSingle();
   if (error || !data) {
     return {
       id: 1,
@@ -106,7 +107,7 @@ export async function dbUpdatePengaturan(updates: Partial<PengaturanData>): Prom
   }
   const supabase = getSupabaseAdmin()!;
   const {data, error} = await supabase
-    .from('pengaturan')
+    .from(SB_TABLES.pengaturan)
     .upsert({id: 1, ...updates, updated_at: new Date().toISOString()})
     .select('*')
     .single();
@@ -122,7 +123,7 @@ export async function dbListKelas(activeOnly = true): Promise<KelasItem[]> {
       .sort((a, b) => a.urutan - b.urutan || a.nama.localeCompare(b.nama));
   }
   const supabase = getSupabaseAdmin()!;
-  let q = supabase.from('kelas').select('id, nama, urutan, aktif');
+  let q = supabase.from(SB_TABLES.kelas).select('id, nama, urutan, aktif');
   if (activeOnly) q = q.eq('aktif', true);
   const {data, error} = await q.order('urutan', {ascending: true}).order('nama', {ascending: true});
   if (error) throw new Error(error.message);
@@ -143,7 +144,7 @@ export async function dbUpsertKelas(nama: string, urutan: number): Promise<Kelas
   }
   const supabase = getSupabaseAdmin()!;
   const {data, error} = await supabase
-    .from('kelas')
+    .from(SB_TABLES.kelas)
     .upsert({nama, urutan, aktif: true}, {onConflict: 'nama'})
     .select('id, nama, urutan, aktif')
     .single();
@@ -171,7 +172,7 @@ export async function dbUpdateKelas(id: string, updates: Partial<KelasItem>): Pr
     return item;
   }
   const supabase = getSupabaseAdmin()!;
-  const {data, error} = await supabase.from('kelas').update(updates).eq('id', id).select('*').single();
+  const {data, error} = await supabase.from(SB_TABLES.kelas).update(updates).eq('id', id).select('*').single();
   if (error) throw new Error(error.message);
   return data as KelasItem;
 }
@@ -190,18 +191,18 @@ export async function dbDeleteOrArchiveKelas(id: string): Promise<{archived?: bo
     return {deleted: true};
   }
   const supabase = getSupabaseAdmin()!;
-  const {data: kelasObj} = await supabase.from('kelas').select('nama').eq('id', id).maybeSingle();
+  const {data: kelasObj} = await supabase.from(SB_TABLES.kelas).select('nama').eq('id', id).maybeSingle();
   if (!kelasObj) throw new Error('Kelas tidak ditemukan.');
   const {count} = await supabase
-    .from('siswa')
+    .from(SB_TABLES.siswa)
     .select('id', {count: 'exact', head: true})
     .eq('kelas', kelasObj.nama);
   if ((count ?? 0) > 0) {
-    const {error} = await supabase.from('kelas').update({aktif: false}).eq('id', id);
+    const {error} = await supabase.from(SB_TABLES.kelas).update({aktif: false}).eq('id', id);
     if (error) throw new Error(error.message);
     return {archived: true};
   }
-  const {error} = await supabase.from('kelas').delete().eq('id', id);
+  const {error} = await supabase.from(SB_TABLES.kelas).delete().eq('id', id);
   if (error) throw new Error(error.message);
   return {deleted: true};
 }
@@ -214,7 +215,7 @@ export async function dbListMapel(activeOnly = true): Promise<MapelItem[]> {
       .sort((a, b) => a.urutan - b.urutan || a.nama.localeCompare(b.nama));
   }
   const supabase = getSupabaseAdmin()!;
-  let q = supabase.from('mapel').select('id, nama, urutan, kkm, hanya_sas, aktif');
+  let q = supabase.from(SB_TABLES.mapel).select('id, nama, urutan, kkm, hanya_sas, aktif');
   if (activeOnly) q = q.eq('aktif', true);
   const {data, error} = await q.order('urutan', {ascending: true}).order('nama', {ascending: true});
   if (error) throw new Error(error.message);
@@ -227,7 +228,7 @@ export async function dbGetMapelById(id: string): Promise<MapelItem | null> {
   }
   const supabase = getSupabaseAdmin()!;
   const {data, error} = await supabase
-    .from('mapel')
+    .from(SB_TABLES.mapel)
     .select('id, nama, urutan, kkm, hanya_sas, aktif')
     .eq('id', id)
     .eq('aktif', true)
@@ -257,7 +258,7 @@ export async function dbUpsertMapel(payload: {
   }
   const supabase = getSupabaseAdmin()!;
   const {data, error} = await supabase
-    .from('mapel')
+    .from(SB_TABLES.mapel)
     .upsert({...payload, aktif: true}, {onConflict: 'nama'})
     .select('*')
     .single();
@@ -273,7 +274,7 @@ export async function dbUpdateMapel(id: string, updates: Partial<MapelItem>): Pr
     return item;
   }
   const supabase = getSupabaseAdmin()!;
-  const {data, error} = await supabase.from('mapel').update(updates).eq('id', id).select('*').single();
+  const {data, error} = await supabase.from(SB_TABLES.mapel).update(updates).eq('id', id).select('*').single();
   if (error) throw new Error(error.message);
   return data as MapelItem;
 }
@@ -292,15 +293,15 @@ export async function dbDeleteOrArchiveMapel(id: string): Promise<{archived?: bo
   }
   const supabase = getSupabaseAdmin()!;
   const {count} = await supabase
-    .from('nilai')
+    .from(SB_TABLES.nilai)
     .select('id', {count: 'exact', head: true})
     .eq('mapel_id', id);
   if ((count ?? 0) > 0) {
-    const {error} = await supabase.from('mapel').update({aktif: false}).eq('id', id);
+    const {error} = await supabase.from(SB_TABLES.mapel).update({aktif: false}).eq('id', id);
     if (error) throw new Error(error.message);
     return {archived: true};
   }
-  const {error} = await supabase.from('mapel').delete().eq('id', id);
+  const {error} = await supabase.from(SB_TABLES.mapel).delete().eq('id', id);
   if (error) throw new Error(error.message);
   return {deleted: true};
 }
@@ -315,7 +316,7 @@ export async function dbListProfiles(activeOnly = false): Promise<DbProfileRow[]
   const supabase = getSupabaseAdmin()!;
   return fetchAllSupabaseRows<DbProfileRow>((from, to) => {
     let q = supabase
-      .from('profiles')
+      .from(SB_TABLES.profiles)
       .select('id, nama, role, kelas_wali, nomor_wa, pin_hash, gagal_login, terkunci, aktif');
     if (activeOnly) q = q.eq('aktif', true);
     return q
@@ -331,7 +332,7 @@ export async function dbFindProfileById(id: string): Promise<DbProfileRow | null
   }
   const supabase = getSupabaseAdmin()!;
   const {data, error} = await supabase
-    .from('profiles')
+    .from(SB_TABLES.profiles)
     .select('id, nama, role, kelas_wali, nomor_wa, pin_hash, gagal_login, terkunci, aktif')
     .eq('id', id)
     .maybeSingle();
@@ -363,7 +364,7 @@ export async function dbCreateProfile(payload: {
   }
   const supabase = getSupabaseAdmin()!;
   const {data, error} = await supabase
-    .from('profiles')
+    .from(SB_TABLES.profiles)
     .insert({
       ...payload,
       gagal_login: 0,
@@ -389,7 +390,7 @@ export async function dbUpdateProfile(
   }
   const supabase = getSupabaseAdmin()!;
   const {data, error} = await supabase
-    .from('profiles')
+    .from(SB_TABLES.profiles)
     .update(updates)
     .eq('id', id)
     .select('id, nama, role, kelas_wali, nomor_wa, gagal_login, terkunci, aktif')
@@ -413,7 +414,7 @@ export async function dbDeleteProfile(id: string): Promise<{deleted: boolean}> {
     return {deleted: true};
   }
   const supabase = getSupabaseAdmin()!;
-  const {error} = await supabase.from('profiles').delete().eq('id', id);
+  const {error} = await supabase.from(SB_TABLES.profiles).delete().eq('id', id);
   if (error) throw new Error(error.message);
   return {deleted: true};
 }
@@ -427,7 +428,7 @@ export async function dbListSiswa(kelas?: string, activeOnly = true): Promise<Db
   }
   const supabase = getSupabaseAdmin()!;
   return fetchAllSupabaseRows<DbSiswaRow>((from, to) => {
-    let q = supabase.from('siswa').select('id, nama, kelas, aktif');
+    let q = supabase.from(SB_TABLES.siswa).select('id, nama, kelas, aktif');
     if (activeOnly) q = q.eq('aktif', true);
     if (kelas) q = q.eq('kelas', kelas);
     return q
@@ -443,7 +444,7 @@ export async function dbFindSiswaById(id: string): Promise<DbSiswaRow | null> {
   }
   const supabase = getSupabaseAdmin()!;
   const {data, error} = await supabase
-    .from('siswa')
+    .from(SB_TABLES.siswa)
     .select('id, nama, kelas, aktif')
     .eq('id', id)
     .eq('aktif', true)
@@ -460,7 +461,7 @@ export async function dbInsertSiswa(nama: string, kelas: string): Promise<DbSisw
   }
   const supabase = getSupabaseAdmin()!;
   const {data, error} = await supabase
-    .from('siswa')
+    .from(SB_TABLES.siswa)
     .insert({nama, kelas, aktif: true})
     .select('id, nama, kelas, aktif')
     .single();
@@ -505,7 +506,7 @@ export async function dbBatchInsertSiswa(
       aktif: true,
     }));
     const {data, error} = await supabase
-      .from('siswa')
+      .from(SB_TABLES.siswa)
       .upsert(chunk, {onConflict: 'kelas,nama'})
       .select('id, nama, kelas, aktif');
     if (error) throw new Error(error.message);
@@ -526,7 +527,7 @@ export async function dbUpdateSiswa(
   }
   const supabase = getSupabaseAdmin()!;
   const {data, error} = await supabase
-    .from('siswa')
+    .from(SB_TABLES.siswa)
     .update(updates)
     .eq('id', id)
     .select('id, nama, kelas, aktif')
@@ -551,15 +552,15 @@ export async function dbDeleteOrArchiveSiswa(
   }
   const supabase = getSupabaseAdmin()!;
   const {count} = await supabase
-    .from('nilai')
+    .from(SB_TABLES.nilai)
     .select('id', {count: 'exact', head: true})
     .eq('siswa_id', id);
   if ((count ?? 0) > 0) {
-    const {error} = await supabase.from('siswa').update({aktif: false}).eq('id', id);
+    const {error} = await supabase.from(SB_TABLES.siswa).update({aktif: false}).eq('id', id);
     if (error) throw new Error(error.message);
     return {archived: true};
   }
-  const {error} = await supabase.from('siswa').delete().eq('id', id);
+  const {error} = await supabase.from(SB_TABLES.siswa).delete().eq('id', id);
   if (error) throw new Error(error.message);
   return {deleted: true};
 }
@@ -570,7 +571,7 @@ export async function dbListGuruMapel(guruId?: string): Promise<DbGuruMapelRow[]
   }
   const supabase = getSupabaseAdmin()!;
   return fetchAllSupabaseRows<DbGuruMapelRow>((from, to) => {
-    let q = supabase.from('guru_mapel').select('id, guru_id, kelas, mapel_id');
+    let q = supabase.from(SB_TABLES.guru_mapel).select('id, guru_id, kelas, mapel_id');
     if (guruId) q = q.eq('guru_id', guruId);
     return q.order('kelas', {ascending: true}).range(from, to);
   });
@@ -613,7 +614,7 @@ export async function dbUpsertGuruMapel(
   }
   const supabase = getSupabaseAdmin()!;
   const {data, error} = await supabase
-    .from('guru_mapel')
+    .from(SB_TABLES.guru_mapel)
     .upsert({guru_id: guruId, kelas, mapel_id: mapelId}, {onConflict: 'guru_id,kelas,mapel_id'})
     .select('id, guru_id, kelas, mapel_id')
     .single();
@@ -643,7 +644,7 @@ export async function dbUpdateGuruMapel(
   }
   const supabase = getSupabaseAdmin()!;
   const {data, error} = await supabase
-    .from('guru_mapel')
+    .from(SB_TABLES.guru_mapel)
     .update(updates)
     .eq('id', id)
     .select('id, guru_id, kelas, mapel_id')
@@ -659,7 +660,7 @@ export async function dbDeleteGuruMapel(id: string): Promise<void> {
     return;
   }
   const supabase = getSupabaseAdmin()!;
-  const {error} = await supabase.from('guru_mapel').delete().eq('id', id);
+  const {error} = await supabase.from(SB_TABLES.guru_mapel).delete().eq('id', id);
   if (error) throw new Error(error.message);
 }
 
@@ -669,7 +670,7 @@ export async function dbClearAllGuruMapel(): Promise<void> {
     return;
   }
   const supabase = getSupabaseAdmin()!;
-  await supabase.from('guru_mapel').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+  await supabase.from(SB_TABLES.guru_mapel).delete().neq('id', '00000000-0000-0000-0000-000000000000');
 }
 
 export async function dbListNilai(filter?: {
@@ -694,7 +695,7 @@ export async function dbListNilai(filter?: {
     for (let i = 0; i < filter.siswaIds.length; i += ID_CHUNK_SIZE) {
       const idChunk = filter.siswaIds.slice(i, i + ID_CHUNK_SIZE);
       const chunkRows = await fetchAllSupabaseRows<DbNilaiRow>((from, to) => {
-        let q = supabase.from('nilai').select(selectCols).in('siswa_id', idChunk);
+        let q = supabase.from(SB_TABLES.nilai).select(selectCols).in('siswa_id', idChunk);
         if (filter.mapelId) q = q.eq('mapel_id', filter.mapelId);
         return q.order('id', {ascending: true}).range(from, to);
       });
@@ -704,7 +705,7 @@ export async function dbListNilai(filter?: {
   }
 
   return fetchAllSupabaseRows<DbNilaiRow>((from, to) => {
-    let q = supabase.from('nilai').select(selectCols);
+    let q = supabase.from(SB_TABLES.nilai).select(selectCols);
     if (filter?.mapelId) q = q.eq('mapel_id', filter.mapelId);
     return q.order('id', {ascending: true}).range(from, to);
   });
@@ -716,7 +717,7 @@ export async function dbGetNilaiOne(siswaId: string, mapelId: string): Promise<D
   }
   const supabase = getSupabaseAdmin()!;
   const {data, error} = await supabase
-    .from('nilai')
+    .from(SB_TABLES.nilai)
     .select('id, siswa_id, mapel_id, sas, rt, rph, diubah_pada, diubah_oleh')
     .eq('siswa_id', siswaId)
     .eq('mapel_id', mapelId)
@@ -746,7 +747,7 @@ export async function dbUpsertNilai(payload: {
     return;
   }
   const supabase = getSupabaseAdmin()!;
-  const {error} = await supabase.from('nilai').upsert(payload, {onConflict: 'siswa_id,mapel_id'});
+  const {error} = await supabase.from(SB_TABLES.nilai).upsert(payload, {onConflict: 'siswa_id,mapel_id'});
   if (error) throw new Error(error.message);
 }
 
@@ -782,7 +783,7 @@ export async function dbBatchUpsertNilai(
   const CHUNK_SIZE = 500;
   for (let i = 0; i < payloads.length; i += CHUNK_SIZE) {
     const chunk = payloads.slice(i, i + CHUNK_SIZE);
-    const {error} = await supabase.from('nilai').upsert(chunk, {onConflict: 'siswa_id,mapel_id'});
+    const {error} = await supabase.from(SB_TABLES.nilai).upsert(chunk, {onConflict: 'siswa_id,mapel_id'});
     if (error) throw new Error(error.message);
   }
 }
@@ -804,7 +805,7 @@ export async function dbInsertWaLog(entry: Omit<WahaLogItem, 'id' | 'dikirim_pad
     return;
   }
   const supabase = getSupabaseAdmin()!;
-  await supabase.from('wa_logs').insert({
+  await supabase.from(SB_TABLES.wa_logs).insert({
     tipe: entry.tipe,
     penerima_id: entry.penerima_id,
     penerima_nama: entry.penerima_nama,
@@ -823,7 +824,7 @@ export async function dbListWaLogs(): Promise<WahaLogItem[]> {
   }
   const supabase = getSupabaseAdmin()!;
   const {data, error} = await supabase
-    .from('wa_logs')
+    .from(SB_TABLES.wa_logs)
     .select('id, tipe, penerima_id, penerima_nama, nomor_wa, pesan, status, error_detail, dikirim_pada')
     .order('dikirim_pada', {ascending: false})
     .limit(50);

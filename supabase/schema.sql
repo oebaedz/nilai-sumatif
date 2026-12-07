@@ -1,11 +1,12 @@
 -- Skema Database Aplikasi Nilai Sumatif
 -- SMP Darul Lughah Wal Karomah
+-- Seluruh tabel dan view menggunakan prefix smf_ agar aman dalam proyek Supabase bersama.
 -- Jalankan seluruh skrip ini di Supabase SQL Editor.
 
 create extension if not exists pgcrypto;
 
--- 1. Tabel Kelas (Dinamis)
-create table if not exists public.kelas (
+-- 1. Tabel Kelas (Dinamis + Arsip)
+create table if not exists public.smf_kelas (
   id uuid primary key default gen_random_uuid(),
   nama text not null unique,
   urutan integer not null default 0,
@@ -13,8 +14,8 @@ create table if not exists public.kelas (
   created_at timestamptz not null default now()
 );
 
--- 2. Tabel Mata Pelajaran (Dinamis)
-create table if not exists public.mapel (
+-- 2. Tabel Mata Pelajaran (Dinamis + KKM + Mode Hanya SAS + Arsip)
+create table if not exists public.smf_mapel (
   id uuid primary key default gen_random_uuid(),
   nama text not null unique,
   urutan integer not null default 0,
@@ -24,12 +25,12 @@ create table if not exists public.mapel (
   created_at timestamptz not null default now()
 );
 
--- 3. Tabel Profiles (Guru & Admin)
-create table if not exists public.profiles (
+-- 3. Tabel Profiles (Admin, Guru & Panitia)
+create table if not exists public.smf_profiles (
   id uuid primary key default gen_random_uuid(),
   nama text not null unique,
   role text not null check (role in ('admin', 'guru', 'panitia')),
-  kelas_wali text references public.kelas(nama) on update cascade on delete set null,
+  kelas_wali text references public.smf_kelas(nama) on update cascade on delete set null,
   nomor_wa text not null default '',
   pin_hash text not null,
   gagal_login integer not null default 0,
@@ -38,40 +39,40 @@ create table if not exists public.profiles (
   created_at timestamptz not null default now()
 );
 
--- 4. Tabel Siswa
-create table if not exists public.siswa (
+-- 4. Tabel Siswa (Dinamis + Arsip)
+create table if not exists public.smf_siswa (
   id uuid primary key default gen_random_uuid(),
   nama text not null,
-  kelas text not null references public.kelas(nama) on update cascade on delete restrict,
+  kelas text not null references public.smf_kelas(nama) on update cascade on delete restrict,
   aktif boolean not null default true,
   created_at timestamptz not null default now(),
   unique (kelas, nama)
 );
 
 -- 5. Tabel Pemetaan Guru - Kelas - Mapel
-create table if not exists public.guru_mapel (
+create table if not exists public.smf_guru_mapel (
   id uuid primary key default gen_random_uuid(),
-  guru_id uuid not null references public.profiles(id) on delete cascade,
-  kelas text not null references public.kelas(nama) on update cascade on delete cascade,
-  mapel_id uuid not null references public.mapel(id) on delete cascade,
+  guru_id uuid not null references public.smf_profiles(id) on delete cascade,
+  kelas text not null references public.smf_kelas(nama) on update cascade on delete cascade,
+  mapel_id uuid not null references public.smf_mapel(id) on delete cascade,
   unique (guru_id, kelas, mapel_id)
 );
 
 -- 6. Tabel Nilai
-create table if not exists public.nilai (
+create table if not exists public.smf_nilai (
   id uuid primary key default gen_random_uuid(),
-  siswa_id uuid not null references public.siswa(id) on delete cascade,
-  mapel_id uuid not null references public.mapel(id) on delete cascade,
+  siswa_id uuid not null references public.smf_siswa(id) on delete cascade,
+  mapel_id uuid not null references public.smf_mapel(id) on delete cascade,
   sas integer check (sas is null or (sas >= 0 and sas <= 100)),
   rt integer check (rt is null or (rt >= 0 and rt <= 100)),
   rph integer check (rph is null or (rph >= 0 and rph <= 100)),
   diubah_pada timestamptz not null default now(),
-  diubah_oleh uuid references public.profiles(id) on delete set null,
+  diubah_oleh uuid references public.smf_profiles(id) on delete set null,
   unique (siswa_id, mapel_id)
 );
 
--- 7. Tabel Pengaturan Global
-create table if not exists public.pengaturan (
+-- 7. Tabel Pengaturan Global & Profil Sekolah
+create table if not exists public.smf_pengaturan (
   id integer primary key default 1 check (id = 1),
   input_dibuka boolean not null default true,
   nama_sekolah text not null default 'SMP Darul Lughah Wal Karomah',
@@ -82,26 +83,68 @@ create table if not exists public.pengaturan (
   updated_at timestamptz not null default now()
 );
 
-insert into public.pengaturan (id, input_dibuka, nama_sekolah, judul_sumatif, nama_app, logo_url, waha_function_name)
-values (1, true, 'SMP Darul Lughah Wal Karomah', 'Sumatif Akhir Tahun', 'Nilai Sumatif', '', 'waha')
+insert into public.smf_pengaturan (
+  id,
+  input_dibuka,
+  nama_sekolah,
+  judul_sumatif,
+  nama_app,
+  logo_url,
+  waha_function_name
+)
+values (
+  1,
+  true,
+  'SMP Darul Lughah Wal Karomah',
+  'Sumatif Akhir Tahun',
+  'Nilai Sumatif',
+  '',
+  'waha'
+)
 on conflict (id) do nothing;
 
 -- 8. Tabel Log Pengiriman WhatsApp (WAHA)
-create table if not exists public.wa_logs (
+create table if not exists public.smf_wa_logs (
   id uuid primary key default gen_random_uuid(),
   tipe text not null check (tipe in ('pengingat', 'wali_lengkap', 'ringkasan', 'broadcast')),
-  penerima_id uuid references public.profiles(id) on delete set null,
+  penerima_id uuid references public.smf_profiles(id) on delete set null,
   penerima_nama text not null,
   nomor_wa text not null,
   pesan text not null,
   status text not null check (status in ('terkirim', 'gagal')),
   error_detail text,
-  dikirim_oleh uuid references public.profiles(id) on delete set null,
+  dikirim_oleh uuid references public.smf_profiles(id) on delete set null,
   dikirim_pada timestamptz not null default now()
 );
 
--- 9. View Nilai Akhir & Status Remidi (Terhitung Otomatis)
-create or replace view public.v_nilai_akhir as
+-- 9. Indeks Performa Kueri & Paginasi
+create index if not exists idx_smf_kelas_aktif_urutan
+  on public.smf_kelas (aktif, urutan, nama);
+
+create index if not exists idx_smf_mapel_aktif_urutan
+  on public.smf_mapel (aktif, urutan, nama);
+
+create index if not exists idx_smf_profiles_role_aktif
+  on public.smf_profiles (role, aktif, nama);
+
+create index if not exists idx_smf_siswa_kelas_aktif_nama
+  on public.smf_siswa (kelas, aktif, nama);
+
+create index if not exists idx_smf_guru_mapel_guru
+  on public.smf_guru_mapel (guru_id, kelas);
+
+create index if not exists idx_smf_nilai_siswa
+  on public.smf_nilai (siswa_id);
+
+create index if not exists idx_smf_nilai_mapel
+  on public.smf_nilai (mapel_id);
+
+create index if not exists idx_smf_wa_logs_dikirim_pada
+  on public.smf_wa_logs (dikirim_pada desc);
+
+-- 10. View Nilai Akhir & Status Remidi (Terhitung Otomatis)
+create or replace view public.smf_v_nilai_akhir
+with (security_invoker = true) as
 select
   s.id as siswa_id,
   s.nama as siswa_nama,
@@ -131,13 +174,14 @@ select
     else (n.rt is not null and n.rph is not null)
   end as input_lengkap,
   n.diubah_pada
-from public.siswa s
-cross join public.mapel m
-left join public.nilai n on n.siswa_id = s.id and n.mapel_id = m.id
+from public.smf_siswa s
+cross join public.smf_mapel m
+left join public.smf_nilai n on n.siswa_id = s.id and n.mapel_id = m.id
 where s.aktif = true and m.aktif = true;
 
--- 10. View Rekap Kelengkapan per Kelas x Mapel
-create or replace view public.v_kelengkapan_kelas_mapel as
+-- 11. View Rekap Kelengkapan per Kelas x Mapel (RT/RPH, SAS & Nilai Akhir)
+create or replace view public.smf_v_kelengkapan_kelas_mapel
+with (security_invoker = true) as
 select
   k.nama as kelas,
   k.urutan as kelas_urutan,
@@ -146,6 +190,19 @@ select
   m.urutan as mapel_urutan,
   m.hanya_sas,
   count(s.id)::integer as total_siswa,
+  count(case
+    when not m.hanya_sas and n.rt is not null and n.rph is not null then 1
+    else null
+  end)::integer as rt_rph_terisi,
+  count(case
+    when n.sas is not null then 1
+    else null
+  end)::integer as sas_terisi,
+  count(case
+    when m.hanya_sas and n.sas is not null then 1
+    when not m.hanya_sas and n.sas is not null and n.rt is not null and n.rph is not null then 1
+    else null
+  end)::integer as nilai_akhir_terisi,
   count(case
     when m.hanya_sas and n.sas is not null then 1
     when not m.hanya_sas and n.rt is not null and n.rph is not null then 1
@@ -156,45 +213,53 @@ select
     when not m.hanya_sas and n.rt is not null and n.rph is not null then 1
     else null
   end)) as lengkap
-from public.kelas k
-cross join public.mapel m
-left join public.siswa s on s.kelas = k.nama and s.aktif = true
-left join public.nilai n on n.siswa_id = s.id and n.mapel_id = m.id
+from public.smf_kelas k
+cross join public.smf_mapel m
+left join public.smf_siswa s on s.kelas = k.nama and s.aktif = true
+left join public.smf_nilai n on n.siswa_id = s.id and n.mapel_id = m.id
 where k.aktif = true and m.aktif = true
 group by k.nama, k.urutan, m.id, m.nama, m.urutan, m.hanya_sas;
 
--- 11. Aktifkan Row Level Security (RLS)
-alter table public.kelas enable row level security;
-alter table public.mapel enable row level security;
-alter table public.profiles enable row level security;
-alter table public.siswa enable row level security;
-alter table public.guru_mapel enable row level security;
-alter table public.nilai enable row level security;
-alter table public.pengaturan enable row level security;
-alter table public.wa_logs enable row level security;
+-- 12. Aktifkan Row Level Security (RLS)
+alter table public.smf_kelas enable row level security;
+alter table public.smf_mapel enable row level security;
+alter table public.smf_profiles enable row level security;
+alter table public.smf_siswa enable row level security;
+alter table public.smf_guru_mapel enable row level security;
+alter table public.smf_nilai enable row level security;
+alter table public.smf_pengaturan enable row level security;
+alter table public.smf_wa_logs enable row level security;
 
--- Kebijakan RLS untuk akses langsung melalui Supabase JWT (jika digunakan)
+-- Kebijakan RLS untuk akses langsung melalui Supabase JWT / Service Role
 -- Backend Express memakai service_role dan menegakkan aturan akses yang sama di API.
-drop policy if exists "Service role full access kelas" on public.kelas;
-create policy "Service role full access kelas" on public.kelas for all using (auth.role() = 'service_role');
+drop policy if exists "Service role full access smf_kelas" on public.smf_kelas;
+create policy "Service role full access smf_kelas"
+  on public.smf_kelas for all using (auth.role() = 'service_role');
 
-drop policy if exists "Service role full access mapel" on public.mapel;
-create policy "Service role full access mapel" on public.mapel for all using (auth.role() = 'service_role');
+drop policy if exists "Service role full access smf_mapel" on public.smf_mapel;
+create policy "Service role full access smf_mapel"
+  on public.smf_mapel for all using (auth.role() = 'service_role');
 
-drop policy if exists "Service role full access profiles" on public.profiles;
-create policy "Service role full access profiles" on public.profiles for all using (auth.role() = 'service_role');
+drop policy if exists "Service role full access smf_profiles" on public.smf_profiles;
+create policy "Service role full access smf_profiles"
+  on public.smf_profiles for all using (auth.role() = 'service_role');
 
-drop policy if exists "Service role full access siswa" on public.siswa;
-create policy "Service role full access siswa" on public.siswa for all using (auth.role() = 'service_role');
+drop policy if exists "Service role full access smf_siswa" on public.smf_siswa;
+create policy "Service role full access smf_siswa"
+  on public.smf_siswa for all using (auth.role() = 'service_role');
 
-drop policy if exists "Service role full access guru_mapel" on public.guru_mapel;
-create policy "Service role full access guru_mapel" on public.guru_mapel for all using (auth.role() = 'service_role');
+drop policy if exists "Service role full access smf_guru_mapel" on public.smf_guru_mapel;
+create policy "Service role full access smf_guru_mapel"
+  on public.smf_guru_mapel for all using (auth.role() = 'service_role');
 
-drop policy if exists "Service role full access nilai" on public.nilai;
-create policy "Service role full access nilai" on public.nilai for all using (auth.role() = 'service_role');
+drop policy if exists "Service role full access smf_nilai" on public.smf_nilai;
+create policy "Service role full access smf_nilai"
+  on public.smf_nilai for all using (auth.role() = 'service_role');
 
-drop policy if exists "Service role full access pengaturan" on public.pengaturan;
-create policy "Service role full access pengaturan" on public.pengaturan for all using (auth.role() = 'service_role');
+drop policy if exists "Service role full access smf_pengaturan" on public.smf_pengaturan;
+create policy "Service role full access smf_pengaturan"
+  on public.smf_pengaturan for all using (auth.role() = 'service_role');
 
-drop policy if exists "Service role full access wa_logs" on public.wa_logs;
-create policy "Service role full access wa_logs" on public.wa_logs for all using (auth.role() = 'service_role');
+drop policy if exists "Service role full access smf_wa_logs" on public.smf_wa_logs;
+create policy "Service role full access smf_wa_logs"
+  on public.smf_wa_logs for all using (auth.role() = 'service_role');
