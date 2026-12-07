@@ -6,12 +6,12 @@ import type {
   ProfilePublic,
   UserRole,
   WahaLogItem,
-} from '../src/types';
+} from '../src/types.js';
 import {
   getDefaultWahaFunctionName,
   getSupabaseAdmin,
   SB_TABLES,
-} from './supabaseClient';
+} from './supabaseClient.js';
 
 export interface DbProfileRow extends ProfilePublic {
   pin_hash: string;

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import {createClient, type SupabaseClient} from '@supabase/supabase-js';
-import type {SystemStatus} from '../src/types';
+import type {SystemStatus} from '../src/types.js';
 
 export const SB_TABLES = {
   kelas: 'smf_kelas',

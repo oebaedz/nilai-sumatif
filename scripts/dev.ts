@@ -1,11 +1,11 @@
 import express from 'express';
 import {createServer as createViteServer} from 'vite';
-import apiApp from '../server';
+import {createApiApp} from '../server/app.js';
 
 async function startDevServer() {
   const devApp = express();
   devApp.set('trust proxy', 1);
-  devApp.use(apiApp);
+  devApp.use(createApiApp());
 
   const vite = await createViteServer({
     server: {middlewareMode: true},

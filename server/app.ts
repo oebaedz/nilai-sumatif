@@ -17,15 +17,15 @@ import type {
   UserRole,
   WahaPreviewRecipient,
   WahaTargetType,
-} from './src/types';
+} from '../src/types.js';
 import {
   computeNilaiAkhir,
   isInputLengkap,
   isRemidi,
   normalizeName,
   parseScoreValue,
-} from './server/calculations';
-import {hashPin, signSessionToken, verifyPin, verifySessionToken} from './server/crypto';
+} from './calculations.js';
+import {hashPin, signSessionToken, verifyPin, verifySessionToken} from './crypto.js';
 import {
   dbBatchInsertSiswa,
   dbBatchUpsertNilai,
@@ -61,13 +61,13 @@ import {
   dbUpsertKelas,
   dbUpsertMapel,
   dbUpsertNilai,
-} from './server/dataBridge';
+} from './dataBridge.js';
 import {
   checkSystemStatus,
   getDefaultWahaFunctionName,
   getSupabaseAdmin,
-} from './server/supabaseClient';
-import {normalizeWaNumber, sendWahaViaSupabaseEdge} from './server/waha';
+} from './supabaseClient.js';
+import {normalizeWaNumber, sendWahaViaSupabaseEdge} from './waha.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -273,6 +273,7 @@ function installApiAsyncBoundary(app: express.Express) {
 function readSchemaSql(): string {
   const candidates = [
     path.join(process.cwd(), 'supabase', 'schema.sql'),
+    path.join(__dirname, '..', 'supabase', 'schema.sql'),
     path.join(__dirname, 'supabase', 'schema.sql'),
   ];
   for (const candidate of candidates) {
@@ -287,7 +288,7 @@ function readSchemaSql(): string {
   return '';
 }
 
-function createApp(): express.Express {
+export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({limit: '5mb'}));
@@ -2268,5 +2269,5 @@ function createApp(): express.Express {
   return app;
 }
 
-const app = createApp();
+const app = createApiApp();
 export default app;
