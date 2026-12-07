@@ -78,10 +78,10 @@ export function SetupGuideScreen({status, onRetry, onBootstrapped}: Props) {
             </div>
             <div className="rounded-xl bg-slate-900 text-slate-100 p-4 font-mono text-xs sm:text-sm space-y-1.5 overflow-x-auto">
               <div>SUPABASE_URL=https://xxxx.supabase.co</div>
-              <div>SUPABASE_SERVICE_ROLE_KEY=eyJ...</div>
+              <div>SUPABASE_SERVICE_ROLE_KEY=eyJ... <span className="text-slate-400"># Gunakan service_role / sb_secret_...</span></div>
+              <div>SESSION_SECRET=isi-string-acak-panjang-minimal-32-karakter</div>
               <div className="text-slate-400"># Opsional: nama Edge Function WAHA di Supabase (default: waha)</div>
               <div>SUPABASE_WAHA_FUNCTION=waha</div>
-              <div>DISABLE_LOGIN=false</div>
             </div>
             <button
               type="button"

@@ -1,5 +1,4 @@
 let inMemoryToken: string | null = null;
-let inMemoryPreviewUserId: string | null = null;
 
 export function setAuthToken(token: string | null): void {
   inMemoryToken = token;
@@ -7,10 +6,6 @@ export function setAuthToken(token: string | null): void {
 
 export function getAuthToken(): string | null {
   return inMemoryToken;
-}
-
-export function setPreviewUserId(userId: string | null): void {
-  inMemoryPreviewUserId = userId;
 }
 
 export class ApiError extends Error {
@@ -32,9 +27,6 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
   headers.set('X-Requested-With', 'XMLHttpRequest');
   if (inMemoryToken) {
     headers.set('Authorization', `Bearer ${inMemoryToken}`);
-  }
-  if (inMemoryPreviewUserId) {
-    headers.set('X-Preview-User-Id', inMemoryPreviewUserId);
   }
 
   const res = await fetch(url, {

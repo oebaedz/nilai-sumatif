@@ -31,7 +31,6 @@ export function AdminWahaPanel({pengaturan, readOnly}: Props) {
     buildDefaultBroadcastTemplate(pengaturan)
   );
   const [messageEdited, setMessageEdited] = useState(false);
-  const [localMode, setLocalMode] = useState(true);
   const [edgeFnName, setEdgeFnName] = useState('waha');
   const [savingFn, setSavingFn] = useState(false);
 
@@ -63,7 +62,6 @@ export function AdminWahaPanel({pengaturan, readOnly}: Props) {
     setSendResults([]);
     try {
       const res = await apiFetch<{
-        local_mode: boolean;
         waha_function_name: string;
         recipients: WahaPreviewRecipient[];
       }>('/api/admin/waha/preview', {
@@ -74,7 +72,6 @@ export function AdminWahaPanel({pengaturan, readOnly}: Props) {
           target_filter: broadcastFilter,
         }),
       });
-      setLocalMode(res.local_mode);
       if (res.waha_function_name) {
         setEdgeFnName(res.waha_function_name);
       }
@@ -185,14 +182,10 @@ export function AdminWahaPanel({pengaturan, readOnly}: Props) {
           <Info className="w-4 h-4 sm:w-5 sm:h-5 text-teal-700 shrink-0 mt-0.5" />
           <div>
             <div className="font-semibold text-slate-900">
-              {localMode
-                ? 'Mode Data Lokal (Simulasi Pengiriman)'
-                : `Terhubung ke Supabase Edge Function "${edgeFnName}"`}
+              {`Terhubung ke Supabase Edge Function "${edgeFnName}"`}
             </div>
             <p className="text-[11px] sm:text-xs text-slate-600 mt-0.5">
-              {localMode
-                ? 'Pengiriman pesan dicatat di riwayat lokal. Saat Supabase dihubungkan, pesan otomatis memanggil Edge Function WAHA di Supabase tanpa perlu env WAHA terpisah.'
-                : 'Pengiriman pesan memanggil Edge Function WAHA langsung di proyek Supabase Anda.'}
+              Pengiriman pesan memanggil Edge Function WAHA langsung di proyek Supabase Anda.
             </p>
           </div>
         </div>

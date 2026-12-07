@@ -17,15 +17,14 @@ export async function sendWahaViaSupabaseEdge(
   rawPhone: string,
   message: string,
   functionName: string
-): Promise<{ok: boolean; error?: string; simulated?: boolean}> {
+): Promise<{ok: boolean; error?: string}> {
   const normalizedPhone = normalizeWaNumber(rawPhone);
   if (!normalizedPhone || normalizedPhone.length < 9) {
     return {ok: false, error: 'Nomor WhatsApp tidak valid atau kosong.'};
   }
 
-  // Local mode simulation before Supabase production env is connected
   if (!supabase) {
-    return {ok: true, simulated: true};
+    return {ok: false, error: 'Koneksi Supabase belum terkonfigurasi.'};
   }
 
   const slug = functionName.trim().replace(/^\/+|\/+$/g, '') || 'waha';

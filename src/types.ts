@@ -234,8 +234,6 @@ export interface SystemStatus {
   supabase_configured: boolean;
   schema_ready: boolean;
   has_admin: boolean;
-  local_mode: boolean;
-  login_disabled: boolean;
   waha_function_name: string;
   pengaturan?: PengaturanData;
   error_message?: string;

@@ -23,8 +23,8 @@ import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallButton'
 import {SetupGuideScreen} from './components/SetupGuideScreen';
 import {TeacherHomeView} from './components/TeacherHomeView';
 import {useToast} from './components/ToastProvider';
-import {apiFetch, setAuthToken, setPreviewUserId} from './lib/api';
-import type {LoginCandidate, PengaturanData, SessionUser, SystemStatus} from './types';
+import {apiFetch, setAuthToken} from './lib/api';
+import type {PengaturanData, SessionUser, SystemStatus} from './types';
 
 type MainNavTab = 'dasbor' | 'input' | 'leger' | 'kelengkapan' | 'admin';
 
@@ -36,7 +36,6 @@ export default function App() {
   const [checkingSystem, setCheckingSystem] = useState(true);
   const [user, setUser] = useState<SessionUser | null>(null);
   const [pengaturan, setPengaturan] = useState<PengaturanData | null>(null);
-  const [previewCandidates, setPreviewCandidates] = useState<LoginCandidate[]>([]);
 
   const [activeTab, setActiveTab] = useState<MainNavTab>('dasbor');
   const [selectedInputTarget, setSelectedInputTarget] = useState<{
@@ -64,44 +63,13 @@ export default function App() {
     link.href = iconHref;
   }, [activeBranding]);
 
-  const loadPreviewSession = useCallback(async (userId?: string) => {
-    setPreviewUserId(userId || null);
-    const previewRes = await apiFetch<{
-      user: SessionUser | null;
-      pengaturan: PengaturanData;
-      candidates: LoginCandidate[];
-    }>(`/api/preview/session${userId ? `?userId=${encodeURIComponent(userId)}` : ''}`);
-    if (previewRes.user) {
-      const nextUser = previewRes.user;
-      setPreviewUserId(nextUser.id);
-      setUser(nextUser);
-      setPengaturan(previewRes.pengaturan);
-      setPreviewCandidates(previewRes.candidates);
-      setSelectedInputTarget(null);
-      setLegerInitialKelas(undefined);
-      setActiveTab((prev) => {
-        if (!userId) return 'dasbor';
-        if (nextUser.role !== 'admin' && nextUser.role !== 'panitia' && prev === 'admin') {
-          return 'dasbor';
-        }
-        if (nextUser.role === 'guru' && !nextUser.kelas_wali && prev === 'kelengkapan') {
-          return 'dasbor';
-        }
-        return prev;
-      });
-    }
-  }, []);
-
   const checkSystem = useCallback(async () => {
     setCheckingSystem(true);
     try {
       const res = await apiFetch<SystemStatus & {schema_sql?: string}>('/api/system/status');
       setSystemStatus(res);
 
-      // When login is disabled (pre-production local or preview mode), bypass login directly
-      if (res.login_disabled && (res.local_mode || (res.schema_ready && res.has_admin))) {
-        await loadPreviewSession();
-      } else if (!res.login_disabled && (res.local_mode || (res.schema_ready && res.has_admin))) {
+      if (res.supabase_configured && res.schema_ready && res.has_admin) {
         try {
           const meRes = await apiFetch<{user: SessionUser; pengaturan: PengaturanData}>('/api/me');
           if (meRes.user) {
@@ -117,15 +85,13 @@ export default function App() {
         supabase_configured: false,
         schema_ready: false,
         has_admin: false,
-        local_mode: true,
-        login_disabled: true,
         waha_function_name: 'waha',
         error_message: 'Gagal memeriksa status server.',
       });
     } finally {
       setCheckingSystem(false);
     }
-  }, [loadPreviewSession]);
+  }, []);
 
   useEffect(() => {
     void checkSystem();
@@ -168,11 +134,7 @@ export default function App() {
     );
   }
 
-  // Only show Supabase schema / admin bootstrap screen if NOT in local mode and Supabase setup is incomplete
-  if (
-    !systemStatus.local_mode &&
-    (!systemStatus.supabase_configured || !systemStatus.schema_ready || !systemStatus.has_admin)
-  ) {
+  if (!systemStatus.supabase_configured || !systemStatus.schema_ready || !systemStatus.has_admin) {
     return (
       <>
         <SetupGuideScreen
@@ -190,7 +152,6 @@ export default function App() {
       <>
         <LoginScreen
           pengaturan={systemStatus.pengaturan}
-          localMode={systemStatus.local_mode}
           onSuccess={handleAuthenticated}
         />
         <OfflineIndicator />
@@ -219,7 +180,6 @@ export default function App() {
       : []),
   ];
 
-  const isPreviewNoLogin = systemStatus.login_disabled;
   const appName = pengaturan.nama_app || 'Nilai Sumatif';
   const schoolName = pengaturan.nama_sekolah || 'SMP Darul Lughah Wal Karomah';
 
@@ -283,45 +243,23 @@ export default function App() {
         </nav>
 
         <div className="p-4 border-t border-slate-200 space-y-3">
-          {isPreviewNoLogin && previewCandidates.length > 0 ? (
-            <div>
-              <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                Peran Preview ({systemStatus.local_mode ? 'Data Lokal' : 'Tanpa Login'})
-              </label>
-              <select
-                value={user.id}
-                onChange={(e) => void loadPreviewSession(e.target.value)}
-                aria-label="Ganti peran pengguna preview"
-                className="w-full min-h-[40px] px-2.5 rounded-xl border border-slate-300 bg-slate-50 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700"
-              >
-                {previewCandidates.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.nama} ({formatUserRole(c.role, c.kelas_wali)})
-                  </option>
-                ))}
-              </select>
+          <div>
+            <div className="text-sm font-semibold text-slate-900 truncate">{user.nama}</div>
+            <div className="text-xs text-slate-500 mt-0.5">
+              {formatUserRole(user.role, user.kelas_wali)}
             </div>
-          ) : (
-            <div>
-              <div className="text-sm font-semibold text-slate-900 truncate">{user.nama}</div>
-              <div className="text-xs text-slate-500 mt-0.5">
-                {formatUserRole(user.role, user.kelas_wali)}
-              </div>
-            </div>
-          )}
+          </div>
 
           <PWAInstallButton compact />
 
-          {!isPreviewNoLogin && (
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Keluar</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Keluar</span>
+          </button>
         </div>
       </aside>
 
@@ -352,21 +290,6 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
-            {isPreviewNoLogin && previewCandidates.length > 0 && (
-              <select
-                value={user.id}
-                onChange={(e) => void loadPreviewSession(e.target.value)}
-                aria-label="Pilih peran preview"
-                className="lg:hidden max-w-[125px] min-h-[32px] px-2 rounded-lg border border-slate-300 bg-slate-50 text-[10px] font-semibold text-slate-900 truncate"
-              >
-                {previewCandidates.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {formatUserRole(c.role, c.kelas_wali)}: {c.nama}
-                  </option>
-                ))}
-              </select>
-            )}
-
             <span
               className={`inline-flex items-center rounded-lg border px-2 py-1 sm:px-2.5 sm:py-1 text-[10px] sm:text-xs font-semibold whitespace-nowrap ${
                 pengaturan.input_dibuka
@@ -381,17 +304,15 @@ export default function App() {
               <PWAInstallButton compact />
             </div>
 
-            {!isPreviewNoLogin && (
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="lg:hidden min-h-[36px] min-w-[36px] rounded-xl text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
-                aria-label="Keluar"
-                title="Keluar"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="lg:hidden min-h-[36px] min-w-[36px] rounded-xl text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+              aria-label="Keluar"
+              title="Keluar"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
           </div>
         </header>
 

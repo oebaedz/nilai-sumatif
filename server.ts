@@ -66,8 +66,6 @@ import {
   checkSystemStatus,
   getDefaultWahaFunctionName,
   getSupabaseAdmin,
-  isLocalMode,
-  isLoginDisabled,
 } from './server/supabaseClient.ts';
 import {normalizeWaNumber, sendWahaViaSupabaseEdge} from './server/waha.ts';
 
@@ -107,24 +105,6 @@ async function seedDefaultKelasAndMapel() {
       hanya_sas: m.hanya_sas,
     });
   }
-}
-
-async function resolvePreviewUser(previewUserId?: string): Promise<SessionUser | null> {
-  const activeProfiles = await dbListProfiles(true);
-  if (activeProfiles.length === 0) return null;
-
-  const chosen =
-    (previewUserId ? activeProfiles.find((p) => p.id === previewUserId) : null) ||
-    activeProfiles.find((p) => p.role === 'admin') ||
-    activeProfiles[0];
-
-  return {
-    id: chosen.id,
-    nama: chosen.nama,
-    role: chosen.role,
-    kelas_wali: chosen.kelas_wali,
-    nomor_wa: chosen.nomor_wa || '',
-  };
 }
 
 const SESSION_COOKIE_NAME = 'ns_session';
@@ -189,19 +169,6 @@ function passesCookieCsrfCheck(req: Request): boolean {
 }
 
 async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
-  if (isLoginDisabled()) {
-    const previewHeader = req.headers['x-preview-user-id'];
-    const previewId = typeof previewHeader === 'string' ? previewHeader.trim() : undefined;
-    const previewUser = await resolvePreviewUser(previewId);
-    if (!previewUser) {
-      res.status(503).json({error: 'Belum ada profil pengguna aktif.'});
-      return;
-    }
-    req.user = previewUser;
-    next();
-    return;
-  }
-
   const authHeader = req.headers.authorization;
   let token: string | null = null;
   let authViaCookie = false;
@@ -303,7 +270,24 @@ function installApiAsyncBoundary(app: express.Express) {
   }
 }
 
-async function startServer() {
+function readSchemaSql(): string {
+  const candidates = [
+    path.join(process.cwd(), 'supabase', 'schema.sql'),
+    path.join(__dirname, 'supabase', 'schema.sql'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        return fs.readFileSync(candidate, 'utf8');
+      }
+    } catch {
+      // try next path
+    }
+  }
+  return '';
+}
+
+function createApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({limit: '5mb'}));
@@ -314,12 +298,8 @@ async function startServer() {
     const status = await checkSystemStatus();
     let schemaSql = '';
     let pengaturanSummary = undefined;
-    if (!status.schema_ready && !status.local_mode) {
-      try {
-        schemaSql = fs.readFileSync(path.join(__dirname, 'supabase', 'schema.sql'), 'utf8');
-      } catch {
-        schemaSql = '';
-      }
+    if (!status.schema_ready) {
+      schemaSql = readSchemaSql();
     } else {
       try {
         const p = await dbGetPengaturan();
@@ -342,39 +322,8 @@ async function startServer() {
     });
   });
 
-  // Preview session bootstrap when login is disabled
-  app.get('/api/preview/session', async (req, res) => {
-    if (!isLoginDisabled()) {
-      res.status(403).json({error: 'Mode tanpa login dinonaktifkan pada production.'});
-      return;
-    }
-    const requestedId = typeof req.query.userId === 'string' ? req.query.userId.trim() : undefined;
-    const [profiles, pengaturan, activeUser] = await Promise.all([
-      dbListProfiles(true),
-      dbGetPengaturan(),
-      resolvePreviewUser(requestedId),
-    ]);
-    res.json({
-      user: activeUser,
-      pengaturan,
-      local_mode: isLocalMode(),
-      candidates: profiles.map((p) => ({
-        id: p.id,
-        nama: p.nama,
-        role: p.role,
-        kelas_wali: p.kelas_wali,
-        terkunci: p.terkunci,
-      })),
-    });
-  });
-
   // One-time Admin bootstrap when Supabase database has 0 active admins
   app.post('/api/system/bootstrap-admin', async (req, res) => {
-    if (isLocalMode()) {
-      res.status(400).json({error: 'Mode lokal sudah memiliki admin bawaan.'});
-      return;
-    }
-
     const status = await checkSystemStatus();
     if (!status.schema_ready) {
       res.status(400).json({error: 'Skema database Supabase belum dijalankan.'});
@@ -2226,13 +2175,12 @@ async function startServer() {
     }
 
     res.json({
-      local_mode: isLocalMode(),
       waha_function_name: pengaturan.waha_function_name || getDefaultWahaFunctionName(),
       recipients,
     });
   });
 
-  // Admin: Send WAHA messages via Supabase Edge Function (or local preview log)
+  // Admin: Send WAHA messages via Supabase Edge Function
   app.post('/api/admin/waha/send', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const tipe = String(req.body?.tipe || 'broadcast') as WahaTargetType;
     const recipients = Array.isArray(req.body?.recipients) ? req.body.recipients : [];
@@ -2275,11 +2223,7 @@ async function startServer() {
 
       const sent = await sendWahaViaSupabaseEdge(supabase, nomorWa, pesan, fnName);
       const status = sent.ok ? 'terkirim' : 'gagal';
-      const errorDetail = sent.ok
-        ? sent.simulated
-          ? 'Simulasi lokal (belum terhubung ke Supabase)'
-          : null
-        : sent.error || 'Gagal mengirim pesan';
+      const errorDetail = sent.ok ? null : sent.error || 'Gagal mengirim pesan';
 
       await dbInsertWaLog({
         tipe,
@@ -2321,29 +2265,8 @@ async function startServer() {
     res.status(500).json({error: rawMessage});
   });
 
-  // Vite dev middleware or production static serving
-  if (process.env.NODE_ENV !== 'production') {
-    const {createServer: createViteServer} = await import('vite');
-    const vite = await createViteServer({
-      server: {middlewareMode: true},
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
-  }
-
-  const port = Number(process.env.PORT) || 3000;
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`Server Nilai Sumatif berjalan di http://0.0.0.0:${port}`);
-  });
+  return app;
 }
 
-startServer().catch((err) => {
-  console.error('Gagal menjalankan server:', err);
-  process.exit(1);
-});
+const app = createApp();
+export default app;

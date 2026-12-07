@@ -51,14 +51,6 @@ export function isSupabaseConfigured(): boolean {
   }
 }
 
-export function isLocalMode(): boolean {
-  return !isSupabaseConfigured();
-}
-
-export function isLoginDisabled(): boolean {
-  return process.env.DISABLE_LOGIN !== 'false';
-}
-
 export function getDefaultWahaFunctionName(): string {
   return process.env.SUPABASE_WAHA_FUNCTION?.trim() || 'waha';
 }
@@ -82,17 +74,13 @@ export function getSupabaseAdmin(): SupabaseClient | null {
 }
 
 export async function checkSystemStatus(): Promise<SystemStatus> {
-  const localMode = isLocalMode();
-  const loginDisabled = isLoginDisabled();
   const wahaFn = getDefaultWahaFunctionName();
 
-  if (localMode) {
+  if (!isSupabaseConfigured()) {
     return {
       supabase_configured: false,
-      schema_ready: true,
-      has_admin: true,
-      local_mode: true,
-      login_disabled: loginDisabled,
+      schema_ready: false,
+      has_admin: false,
       waha_function_name: wahaFn,
     };
   }
@@ -104,8 +92,6 @@ export async function checkSystemStatus(): Promise<SystemStatus> {
       supabase_configured: true,
       schema_ready: false,
       has_admin: false,
-      local_mode: false,
-      login_disabled: loginDisabled,
       waha_function_name: wahaFn,
       error_message:
         'SUPABASE_SERVICE_ROLE_KEY berisi kunci publik (anon / sb_publishable), sehingga terblokir oleh Row-Level Security (RLS). Ganti dengan kunci service_role atau sb_secret_... dari Supabase Settings → API.',
@@ -118,8 +104,6 @@ export async function checkSystemStatus(): Promise<SystemStatus> {
       supabase_configured: false,
       schema_ready: false,
       has_admin: false,
-      local_mode: true,
-      login_disabled: true,
       waha_function_name: wahaFn,
     };
   }
@@ -135,8 +119,6 @@ export async function checkSystemStatus(): Promise<SystemStatus> {
         supabase_configured: true,
         schema_ready: false,
         has_admin: false,
-        local_mode: false,
-        login_disabled: loginDisabled,
         waha_function_name: wahaFn,
         error_message: settingsError.message,
       };
@@ -153,8 +135,6 @@ export async function checkSystemStatus(): Promise<SystemStatus> {
         supabase_configured: true,
         schema_ready: false,
         has_admin: false,
-        local_mode: false,
-        login_disabled: loginDisabled,
         waha_function_name: wahaFn,
         error_message: adminError.message,
       };
@@ -164,8 +144,6 @@ export async function checkSystemStatus(): Promise<SystemStatus> {
       supabase_configured: true,
       schema_ready: true,
       has_admin: (count ?? 0) > 0,
-      local_mode: false,
-      login_disabled: loginDisabled,
       waha_function_name: wahaFn,
     };
   } catch (err) {
@@ -173,8 +151,6 @@ export async function checkSystemStatus(): Promise<SystemStatus> {
       supabase_configured: true,
       schema_ready: false,
       has_admin: false,
-      local_mode: false,
-      login_disabled: loginDisabled,
       waha_function_name: wahaFn,
       error_message: err instanceof Error ? err.message : 'Gagal menghubungi Supabase',
     };

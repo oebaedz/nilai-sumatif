@@ -7,11 +7,10 @@ import {useToast} from './ToastProvider';
 
 interface Props {
   pengaturan?: PengaturanData;
-  localMode?: boolean;
   onSuccess: (token: string, user: SessionUser, pengaturan: PengaturanData) => void;
 }
 
-export function LoginScreen({pengaturan, localMode, onSuccess}: Props) {
+export function LoginScreen({pengaturan, onSuccess}: Props) {
   const toast = useToast();
   const [candidates, setCandidates] = useState<LoginCandidate[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(true);
@@ -176,11 +175,6 @@ export function LoginScreen({pengaturan, localMode, onSuccess}: Props) {
             </h1>
             <p className="mt-0.5 text-xs sm:text-sm text-slate-600">
               Pilih nama Anda, lalu masukkan PIN 4 digit.
-              {localMode && (
-                <span className="block sm:inline sm:ml-1.5 text-teal-800 font-medium">
-                  (Trial Lokal: PIN awal 1234)
-                </span>
-              )}
             </p>
 
             {/* Mobile Mode: Native Select Dropdown */}
