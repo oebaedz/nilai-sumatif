@@ -24,10 +24,10 @@ export function LoginScreen({pengaturan, localMode, onSuccess}: Props) {
 
   useEffect(() => {
     let active = true;
-    apiFetch<{users: LoginCandidate[]}>('/api/auth/users')
+    apiFetch<{users?: LoginCandidate[]}>('/api/auth/users')
       .then((res) => {
         if (!active) return;
-        setCandidates(res.users);
+        setCandidates(Array.isArray(res?.users) ? res.users : []);
       })
       .catch((err) => {
         if (!active) return;
@@ -43,19 +43,24 @@ export function LoginScreen({pengaturan, localMode, onSuccess}: Props) {
     };
   }, [toast]);
 
+  const safeCandidates = useMemo(
+    () => (Array.isArray(candidates) ? candidates : []),
+    [candidates]
+  );
+
   const filteredCandidates = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return candidates;
-    return candidates.filter(
+    if (!q) return safeCandidates;
+    return safeCandidates.filter(
       (c) =>
         c.nama.toLowerCase().includes(q) ||
         (c.kelas_wali && c.kelas_wali.toLowerCase().includes(q))
     );
-  }, [candidates, search]);
+  }, [safeCandidates, search]);
 
   const selectedUser = useMemo(
-    () => candidates.find((c) => c.id === selectedId) || null,
-    [candidates, selectedId]
+    () => safeCandidates.find((c) => c.id === selectedId) || null,
+    [safeCandidates, selectedId]
   );
 
   const submitLogin = async (pinValue: string) => {
@@ -124,7 +129,7 @@ export function LoginScreen({pengaturan, localMode, onSuccess}: Props) {
     setSelectedId(nextId);
     setPin('');
     setError('');
-    const found = candidates.find((c) => c.id === nextId);
+    const found = safeCandidates.find((c) => c.id === nextId);
     setLockedMessage(
       found?.terkunci
         ? 'Akun ini sedang terkunci karena salah PIN 5 kali. Hubungi Admin untuk membuka kunci dan mereset PIN.'
@@ -196,7 +201,7 @@ export function LoginScreen({pengaturan, localMode, onSuccess}: Props) {
                 <option value="">
                   {loadingUsers ? 'Memuat daftar nama...' : '— Pilih nama guru / panitia / admin —'}
                 </option>
-                {candidates.map((item) => (
+                {safeCandidates.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.nama} ({formatRoleLabel(item)}){item.terkunci ? ' [Terkunci]' : ''}
                   </option>

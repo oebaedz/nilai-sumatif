@@ -273,10 +273,41 @@ function isValidPinFormat(pin: string): boolean {
   return /^\d{4}$/.test(pin);
 }
 
+function installApiAsyncBoundary(app: express.Express) {
+  for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
+    const orig = app[method].bind(app);
+    (app as unknown as Record<string, unknown>)[method] = (
+      pathArg: unknown,
+      ...handlers: unknown[]
+    ) => {
+      if (typeof pathArg === 'string' && pathArg.startsWith('/api')) {
+        const wrapped = handlers.map((h) => {
+          if (typeof h === 'function' && h.length < 4) {
+            return (req: Request, res: Response, next: NextFunction) => {
+              try {
+                const out = (h as (...args: unknown[]) => unknown)(req, res, next);
+                if (out && typeof (out as Promise<unknown>).catch === 'function') {
+                  (out as Promise<unknown>).catch(next);
+                }
+              } catch (err) {
+                next(err);
+              }
+            };
+          }
+          return h;
+        });
+        return (orig as (...args: unknown[]) => unknown)(pathArg, ...wrapped);
+      }
+      return (orig as (...args: unknown[]) => unknown)(pathArg, ...handlers);
+    };
+  }
+}
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({limit: '5mb'}));
+  installApiAsyncBoundary(app);
 
   // Health & System readiness
   app.get('/api/system/status', async (_req, res) => {
@@ -2280,8 +2311,14 @@ async function startServer() {
 
   // Global API error fallback
   app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    const message = err instanceof Error ? err.message : 'Terjadi kesalahan pada server.';
-    res.status(500).json({error: message});
+    const rawMessage = err instanceof Error ? err.message : 'Terjadi kesalahan pada server.';
+    if (rawMessage.toLowerCase().includes('row-level security policy')) {
+      res.status(500).json({
+        error: `${rawMessage} — Pastikan SUPABASE_SERVICE_ROLE_KEY diisi dengan kunci service_role (atau sb_secret_...), bukan kunci anon / sb_publishable_.`,
+      });
+      return;
+    }
+    res.status(500).json({error: rawMessage});
   });
 
   // Vite dev middleware or production static serving

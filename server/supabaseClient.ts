@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import {createClient, type SupabaseClient} from '@supabase/supabase-js';
 import type {SystemStatus} from '../src/types.ts';
 
@@ -14,6 +15,29 @@ export const SB_TABLES = {
 
 let cachedClient: SupabaseClient | null = null;
 let cachedKeySignature = '';
+
+export function inspectSupabaseKeyRole(
+  rawKey: string
+): 'service_role' | 'secret' | 'anon' | 'publishable' | 'unknown' {
+  const key = rawKey.trim();
+  if (!key) return 'unknown';
+  if (key.startsWith('sb_publishable_')) return 'publishable';
+  if (key.startsWith('sb_secret_')) return 'secret';
+
+  const parts = key.split('.');
+  if (parts.length === 3) {
+    try {
+      const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
+        role?: string;
+      };
+      if (payload.role === 'service_role') return 'service_role';
+      if (payload.role === 'anon') return 'anon';
+    } catch {
+      // ignore malformed JWT payload
+    }
+  }
+  return 'unknown';
+}
 
 export function isSupabaseConfigured(): boolean {
   const url = process.env.SUPABASE_URL?.trim();
@@ -43,7 +67,8 @@ export function getSupabaseAdmin(): SupabaseClient | null {
   if (!isSupabaseConfigured()) return null;
   const url = process.env.SUPABASE_URL!.trim();
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY!.trim();
-  const signature = `${url}|${key.slice(0, 12)}`;
+  const keyHash = crypto.createHash('sha256').update(key).digest('hex');
+  const signature = `${url}|${keyHash}`;
   if (!cachedClient || cachedKeySignature !== signature) {
     cachedClient = createClient(url, key, {
       auth: {
@@ -69,6 +94,21 @@ export async function checkSystemStatus(): Promise<SystemStatus> {
       local_mode: true,
       login_disabled: loginDisabled,
       waha_function_name: wahaFn,
+    };
+  }
+
+  const rawKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || '';
+  const keyRole = inspectSupabaseKeyRole(rawKey);
+  if (keyRole === 'anon' || keyRole === 'publishable') {
+    return {
+      supabase_configured: true,
+      schema_ready: false,
+      has_admin: false,
+      local_mode: false,
+      login_disabled: loginDisabled,
+      waha_function_name: wahaFn,
+      error_message:
+        'SUPABASE_SERVICE_ROLE_KEY berisi kunci publik (anon / sb_publishable), sehingga terblokir oleh Row-Level Security (RLS). Ganti dengan kunci service_role atau sb_secret_... dari Supabase Settings → API.',
     };
   }
 

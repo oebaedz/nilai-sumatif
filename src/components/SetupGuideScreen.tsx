@@ -95,12 +95,20 @@ export function SetupGuideScreen({status, onRetry, onBootstrapped}: Props) {
         ) : !status.schema_ready ? (
           <div className="mt-6 space-y-4">
             <div className="p-4 rounded-xl bg-slate-100 border border-slate-200 text-sm text-slate-700">
-              <p className="font-semibold text-slate-900">Langkah 1: Jalankan Skema SQL di Supabase</p>
+              <p className="font-semibold text-slate-900">
+                {status.error_message?.includes('SUPABASE_SERVICE_ROLE_KEY')
+                  ? 'Periksa Kunci API Supabase (Service Role)'
+                  : 'Langkah 1: Jalankan Skema SQL di Supabase'}
+              </p>
               <p className="mt-1 leading-relaxed">
-                Koneksi Supabase terdeteksi, namun tabel database belum tersedia. Salin skema SQL di bawah ini, lalu tempel dan jalankan di <strong>Supabase SQL Editor</strong>.
+                {status.error_message?.includes('SUPABASE_SERVICE_ROLE_KEY')
+                  ? 'Kunci yang dimasukkan ke SUPABASE_SERVICE_ROLE_KEY terdeteksi sebagai kunci publik (anon / sb_publishable). Silakan ganti di menu Secrets / Environment dengan kunci service_role (atau sb_secret_...) dari Supabase Settings → API.'
+                  : 'Koneksi Supabase terdeteksi, namun tabel database belum tersedia. Salin skema SQL di bawah ini, lalu tempel dan jalankan di Supabase SQL Editor.'}
               </p>
               {status.error_message && (
-                <p className="mt-2 text-xs text-slate-500 font-mono">{status.error_message}</p>
+                <p className="mt-2 text-xs text-red-700 font-mono bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                  {status.error_message}
+                </p>
               )}
             </div>
 

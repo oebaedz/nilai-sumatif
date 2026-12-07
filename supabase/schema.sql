@@ -234,32 +234,48 @@ alter table public.smf_wa_logs enable row level security;
 -- Backend Express memakai service_role dan menegakkan aturan akses yang sama di API.
 drop policy if exists "Service role full access smf_kelas" on public.smf_kelas;
 create policy "Service role full access smf_kelas"
-  on public.smf_kelas for all using (auth.role() = 'service_role');
+  on public.smf_kelas for all
+  using (auth.role() = 'service_role')
+  with check (auth.role() = 'service_role');
 
 drop policy if exists "Service role full access smf_mapel" on public.smf_mapel;
 create policy "Service role full access smf_mapel"
-  on public.smf_mapel for all using (auth.role() = 'service_role');
+  on public.smf_mapel for all
+  using (auth.role() = 'service_role')
+  with check (auth.role() = 'service_role');
 
 drop policy if exists "Service role full access smf_profiles" on public.smf_profiles;
 create policy "Service role full access smf_profiles"
-  on public.smf_profiles for all using (auth.role() = 'service_role');
+  on public.smf_profiles for all
+  using (auth.role() = 'service_role')
+  with check (auth.role() = 'service_role');
 
 drop policy if exists "Service role full access smf_siswa" on public.smf_siswa;
 create policy "Service role full access smf_siswa"
-  on public.smf_siswa for all using (auth.role() = 'service_role');
+  on public.smf_siswa for all
+  using (auth.role() = 'service_role')
+  with check (auth.role() = 'service_role');
 
 drop policy if exists "Service role full access smf_guru_mapel" on public.smf_guru_mapel;
 create policy "Service role full access smf_guru_mapel"
-  on public.smf_guru_mapel for all using (auth.role() = 'service_role');
+  on public.smf_guru_mapel for all
+  using (auth.role() = 'service_role')
+  with check (auth.role() = 'service_role');
 
 drop policy if exists "Service role full access smf_nilai" on public.smf_nilai;
 create policy "Service role full access smf_nilai"
-  on public.smf_nilai for all using (auth.role() = 'service_role');
+  on public.smf_nilai for all
+  using (auth.role() = 'service_role')
+  with check (auth.role() = 'service_role');
 
 drop policy if exists "Service role full access smf_pengaturan" on public.smf_pengaturan;
 create policy "Service role full access smf_pengaturan"
-  on public.smf_pengaturan for all using (auth.role() = 'service_role');
+  on public.smf_pengaturan for all
+  using (auth.role() = 'service_role')
+  with check (auth.role() = 'service_role');
 
 drop policy if exists "Service role full access smf_wa_logs" on public.smf_wa_logs;
 create policy "Service role full access smf_wa_logs"
-  on public.smf_wa_logs for all using (auth.role() = 'service_role');
+  on public.smf_wa_logs for all
+  using (auth.role() = 'service_role')
+  with check (auth.role() = 'service_role');
