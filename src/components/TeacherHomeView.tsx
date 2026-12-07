@@ -30,27 +30,27 @@ function AssignmentCardButton({
     <button
       type="button"
       onClick={onClick}
-      className="text-left bg-white border border-slate-200 hover:border-teal-600 rounded-2xl p-3.5 sm:p-5 transition-colors flex flex-col justify-between gap-3 cursor-pointer group"
+      className="text-left bg-white border border-slate-200 hover:border-teal-600 rounded-2xl p-3 sm:p-5 transition-colors flex flex-col justify-between gap-2.5 sm:gap-3 cursor-pointer group min-w-0"
     >
-      <div className="flex items-start justify-between gap-2.5">
+      <div className="flex items-start justify-between gap-1.5 sm:gap-2.5">
         <div className="min-w-0">
-          <div className="text-[11px] sm:text-xs text-slate-500">
+          <div className="text-[10px] sm:text-xs text-slate-500 leading-snug">
             <span>Kelas {card.kelas}</span>
-            <span className="mx-1.5" aria-hidden="true">·</span>
+            <span className="mx-1 sm:mx-1.5" aria-hidden="true">·</span>
             <span>KKM {card.kkm}</span>
             {card.hanya_sas && (
               <>
-                <span className="mx-1.5" aria-hidden="true">·</span>
+                <span className="mx-1 sm:mx-1.5" aria-hidden="true">·</span>
                 <span>Hanya {examCode}</span>
               </>
             )}
           </div>
-          <h3 className="mt-0.5 font-display text-sm sm:text-lg font-bold text-slate-900 group-hover:text-teal-800 truncate">
+          <h3 className="mt-0.5 font-display text-[13px] sm:text-lg font-bold text-slate-900 group-hover:text-teal-800 truncate">
             {card.mapel_nama}
           </h3>
           {showTeacherName && card.guru_nama && (
-            <div className="mt-0.5 text-[11px] text-slate-500 truncate">
-              Pengampu: {card.guru_nama}
+            <div className="mt-0.5 text-[10px] sm:text-[11px] text-slate-500 truncate">
+              {card.guru_nama}
             </div>
           )}
         </div>
@@ -64,7 +64,7 @@ function AssignmentCardButton({
             style={{width: `${pct}%`}}
           />
         </div>
-        <div className="mt-2 flex items-center justify-between gap-2 text-[11px] sm:text-xs">
+        <div className="mt-1.5 sm:mt-2 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2 text-[10px] sm:text-xs">
           <span className="font-mono tabular-nums text-slate-600 truncate">
             {card.hanya_sas
               ? `${examCode}: ${card.sas_terisi}/${card.total_siswa}`
@@ -72,12 +72,12 @@ function AssignmentCardButton({
           </span>
           {card.lengkap ? (
             <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 shrink-0">
-              <CheckCircle2 className="w-3.5 h-3.5" />
+              <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
               Lengkap
             </span>
           ) : (
             <span className="inline-flex items-center gap-1 font-semibold text-amber-700 shrink-0">
-              <Clock className="w-3.5 h-3.5" />
+              <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
               Belum
             </span>
           )}
@@ -243,8 +243,8 @@ export function TeacherHomeView({
       )}
 
       {loading ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-          {[1, 2, 3].map((i) => (
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4">
+          {[1, 2, 3, 4].map((i) => (
             <div key={i} className="h-28 rounded-2xl bg-white border border-slate-200 animate-pulse" />
           ))}
         </div>
@@ -335,7 +335,7 @@ export function TeacherHomeView({
                     {groupDone}/{group.items.length} lengkap
                   </span>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4">
                   {group.items.map((card) => (
                     <AssignmentCardButton
                       key={`${card.kelas}|${card.mapel_id}`}
@@ -363,7 +363,7 @@ export function TeacherHomeView({
                   {pengaturan.input_dibuka ? 'Dapat diisi sekarang' : 'Input ditutup'}
                 </span>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+              <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4">
                 {ownCards.map((card) => (
                   <AssignmentCardButton
                     key={`${card.kelas}|${card.mapel_id}`}
@@ -401,7 +401,7 @@ export function TeacherHomeView({
                   : 'Input ditutup — Wali kelas dapat melengkapi RT & RPH'}
               </span>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4">
               {otherClassCards.map((card) => (
                 <AssignmentCardButton
                   key={`${card.kelas}|${card.mapel_id}`}
@@ -416,7 +416,7 @@ export function TeacherHomeView({
         </div>
       ) : (
         /* Regular Teacher: Own Assigned Mapels */
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4">
           {filteredCards.map((card) => (
             <AssignmentCardButton
               key={`${card.kelas}|${card.mapel_id}`}

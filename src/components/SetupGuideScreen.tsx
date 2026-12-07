@@ -185,14 +185,17 @@ export function SetupGuideScreen({status, onRetry, onBootstrapped}: Props) {
                   PIN Admin (4 Digit Angka)
                 </label>
                 <input
-                  type="password"
+                  type="text"
                   inputMode="numeric"
+                  autoComplete="off"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
                   maxLength={4}
                   required
                   value={pin}
                   onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
                   placeholder="••••"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono tracking-widest focus:outline-none focus:ring-2 focus:ring-teal-700"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono tracking-widest focus:outline-none focus:ring-2 focus:ring-teal-700 pin-mask"
                 />
               </div>
             </div>

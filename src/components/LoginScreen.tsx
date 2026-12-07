@@ -116,6 +116,34 @@ export function LoginScreen({pengaturan, onSuccess}: Props) {
     setPin((prev) => prev.slice(0, -1));
   };
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!selectedUser || selectedUser.terkunci || submitting) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+      if (/^\d$/.test(e.key)) {
+        e.preventDefault();
+        if (pin.length >= 4) return;
+        const next = pin + e.key;
+        setPin(next);
+        setError('');
+        if (next.length === 4) {
+          void submitLogin(next);
+        }
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        setPin((prev) => prev.slice(0, -1));
+      } else if (e.key === 'Escape') {
+        setPin('');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
   const appName = pengaturan?.nama_app || 'Nilai Sumatif';
   const schoolName = pengaturan?.nama_sekolah || 'SMP Darul Lughah Wal Karomah';
 
@@ -217,6 +245,10 @@ export function LoginScreen({pengaturan, onSuccess}: Props) {
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"
+                  autoComplete="off"
+                  name="search-guru-nocred"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Cari nama guru atau kelas wali..."
@@ -301,26 +333,9 @@ export function LoginScreen({pengaturan, onSuccess}: Props) {
                 })}
               </div>
 
-              <div className="mt-2.5 flex justify-center">
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={4}
-                  aria-label="Masukkan PIN 4 digit"
-                  disabled={!selectedUser || selectedUser.terkunci || submitting}
-                  value={pin}
-                  onChange={(e) => {
-                    const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
-                    setPin(digits);
-                    setError('');
-                    if (digits.length === 4) {
-                      void submitLogin(digits);
-                    }
-                  }}
-                  placeholder="Ketik PIN 4 digit"
-                  className="w-36 text-center text-[11px] sm:text-xs text-slate-500 border-b border-slate-200 py-1 focus:outline-none focus:border-teal-700 font-mono tracking-widest bg-transparent"
-                />
-              </div>
+              <p className="mt-2.5 text-center text-[11px] sm:text-xs text-slate-400">
+                Ketuk angka di bawah atau ketik di keyboard
+              </p>
 
               {lockedMessage && (
                 <div className="mt-3 p-2.5 rounded-xl bg-red-50 border border-red-200 text-[11px] sm:text-xs text-red-800 leading-relaxed">
