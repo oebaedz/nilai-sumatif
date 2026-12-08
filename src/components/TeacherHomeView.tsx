@@ -1,6 +1,6 @@
 import {CheckCircle2, ChevronRight, Clock, Inbox, Lock, User} from 'lucide-react';
 import {useEffect, useMemo, useState} from 'react';
-import {apiFetch} from '../lib/api';
+import {apiFetchCached, getApiCache} from '../lib/api';
 import {getExamShortCode} from '../lib/examLabel';
 import type {PengaturanData, SessionUser, TeachingAssignmentCard} from '../types';
 
@@ -95,21 +95,41 @@ export function TeacherHomeView({
   onOpenDashboard,
   onOpenAdmin,
 }: Props) {
-  const [cards, setCards] = useState<TeachingAssignmentCard[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [cards, setCards] = useState<TeachingAssignmentCard[]>(
+    () =>
+      getApiCache<{pengaturan: PengaturanData; cards: TeachingAssignmentCard[]}>(
+        '/api/guru/assignments'
+      )?.cards ?? []
+  );
+  const [loading, setLoading] = useState(() => !getApiCache('/api/guru/assignments'));
   const [error, setError] = useState('');
   const [filterStatus, setFilterStatus] = useState<'semua' | 'belum' | 'lengkap'>('semua');
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    apiFetch<{pengaturan: PengaturanData; cards: TeachingAssignmentCard[]}>('/api/guru/assignments')
+    const cached = getApiCache<{pengaturan: PengaturanData; cards: TeachingAssignmentCard[]}>(
+      '/api/guru/assignments'
+    );
+    if (cached) {
+      setCards(cached.cards);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+    apiFetchCached<{pengaturan: PengaturanData; cards: TeachingAssignmentCard[]}>(
+      '/api/guru/assignments',
+      {
+        onRevalidated: (fresh) => {
+          if (active) setCards(fresh.cards);
+        },
+      }
+    )
       .then((res) => {
         if (!active) return;
         setCards(res.cards);
       })
       .catch((err) => {
-        if (!active) return;
+        if (!active || cached) return;
         setError(err instanceof Error ? err.message : 'Gagal memuat daftar kelas dan mapel.');
       })
       .finally(() => {

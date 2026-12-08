@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent} from 'react';
-import {apiFetch} from '../lib/api';
+import {apiFetch, apiFetchCached, getApiCache} from '../lib/api';
 import {getExamShortCode} from '../lib/examLabel';
 import type {
   GuruMapelMapping,
@@ -73,11 +73,22 @@ export function AdminHubView({
 }: Props) {
   const toast = useToast();
   const [tab, setTab] = useState<AdminSubTab>(readOnly ? 'siswa' : 'impor');
-  const [kelasList, setKelasList] = useState<KelasItem[]>([]);
-  const [mapelList, setMapelList] = useState<MapelItem[]>([]);
-  const [profiles, setProfiles] = useState<ProfilePublic[]>([]);
-  const [mappings, setMappings] = useState<GuruMapelMapping[]>([]);
-  const [siswaList, setSiswaList] = useState<SiswaItem[]>([]);
+  const [kelasList, setKelasList] = useState<KelasItem[]>(
+    () => getApiCache<{kelas: KelasItem[]}>('/api/admin/kelas')?.kelas ?? []
+  );
+  const [mapelList, setMapelList] = useState<MapelItem[]>(
+    () => getApiCache<{mapel: MapelItem[]}>('/api/admin/mapel')?.mapel ?? []
+  );
+  const [profiles, setProfiles] = useState<ProfilePublic[]>(
+    () => getApiCache<{profiles: ProfilePublic[]}>('/api/admin/profiles')?.profiles ?? []
+  );
+  const [mappings, setMappings] = useState<GuruMapelMapping[]>(
+    () => getApiCache<{mappings: GuruMapelMapping[]}>('/api/admin/mappings')?.mappings ?? []
+  );
+  const [siswaList, setSiswaList] = useState<SiswaItem[]>(
+    () =>
+      getApiCache<{siswa: SiswaItem[]}>('/api/admin/siswa?include_inactive=true')?.siswa ?? []
+  );
 
   // School & App Branding Profile state
   const [namaApp, setNamaApp] = useState(pengaturan.nama_app || 'Nilai Sumatif');
@@ -154,34 +165,61 @@ export function AdminHubView({
     setLogoUrl(pengaturan.logo_url || '');
   }, [pengaturan]);
 
-  const loadAll = useCallback(async () => {
-    try {
-      const [kRes, mRes, pRes, mapRes, sRes] = await Promise.all([
-        apiFetch<{kelas: KelasItem[]}>('/api/admin/kelas'),
-        apiFetch<{mapel: MapelItem[]}>('/api/admin/mapel'),
-        apiFetch<{profiles: ProfilePublic[]}>('/api/admin/profiles'),
-        apiFetch<{mappings: GuruMapelMapping[]}>('/api/admin/mappings'),
-        apiFetch<{siswa: SiswaItem[]}>('/api/admin/siswa?include_inactive=true'),
-      ]);
-      setKelasList(kRes.kelas);
-      setMapelList(mRes.mapel);
-      setProfiles(pRes.profiles);
-      setMappings(mapRes.mappings);
-      setSiswaList(sRes.siswa);
-      const firstActiveKelas = kRes.kelas.find((k) => k.aktif);
-      const firstActiveMapel =
-        mRes.mapel.find((m) => m.aktif && !m.hanya_sas) || mRes.mapel.find((m) => m.aktif);
-      if (firstActiveKelas && !mapKelas) setMapKelas(firstActiveKelas.nama);
-      if (firstActiveKelas && !newSiswaKelas) setNewSiswaKelas(firstActiveKelas.nama);
-      if (firstActiveMapel && !mapMapelId) setMapMapelId(firstActiveMapel.id);
-      if (pRes.profiles.length > 0 && !mapGuruId) setMapGuruId(pRes.profiles[0].id);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Gagal memuat data admin.');
-    }
-  }, [mapKelas, mapMapelId, mapGuruId, newSiswaKelas, toast]);
+  const loadAll = useCallback(
+    async (force = true) => {
+      try {
+        const [kRes, mRes, pRes, mapRes, sRes] = await Promise.all([
+          apiFetchCached<{kelas: KelasItem[]}>('/api/admin/kelas', {
+            force,
+            onRevalidated: (fresh) => setKelasList(fresh.kelas),
+          }),
+          apiFetchCached<{mapel: MapelItem[]}>('/api/admin/mapel', {
+            force,
+            onRevalidated: (fresh) => setMapelList(fresh.mapel),
+          }),
+          apiFetchCached<{profiles: ProfilePublic[]}>('/api/admin/profiles', {
+            force,
+            onRevalidated: (fresh) => setProfiles(fresh.profiles),
+          }),
+          apiFetchCached<{mappings: GuruMapelMapping[]}>('/api/admin/mappings', {
+            force,
+            onRevalidated: (fresh) => setMappings(fresh.mappings),
+          }),
+          apiFetchCached<{siswa: SiswaItem[]}>('/api/admin/siswa?include_inactive=true', {
+            force,
+            onRevalidated: (fresh) => setSiswaList(fresh.siswa),
+          }),
+        ]);
+        setKelasList(kRes.kelas);
+        setMapelList(mRes.mapel);
+        setProfiles(pRes.profiles);
+        setMappings(mapRes.mappings);
+        setSiswaList(sRes.siswa);
+        const firstActiveKelas = kRes.kelas.find((k) => k.aktif);
+        const firstActiveMapel =
+          mRes.mapel.find((m) => m.aktif && !m.hanya_sas) || mRes.mapel.find((m) => m.aktif);
+        if (firstActiveKelas) {
+          const namaKelas = firstActiveKelas.nama;
+          setMapKelas((prev) => prev || namaKelas);
+          setNewSiswaKelas((prev) => prev || namaKelas);
+        }
+        if (firstActiveMapel) {
+          const mapelIdVal = firstActiveMapel.id;
+          setMapMapelId((prev) => prev || mapelIdVal);
+        }
+        if (pRes.profiles.length > 0) {
+          const firstProfileId = pRes.profiles[0].id;
+          setMapGuruId((prev) => prev || firstProfileId);
+        }
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Gagal memuat data admin.');
+      }
+    },
+    [toast]
+  );
 
   useEffect(() => {
-    void loadAll();
+    void loadAll(false);
   }, [loadAll]);
 
   const activeKelasList = useMemo(() => kelasList.filter((k) => k.aktif), [kelasList]);

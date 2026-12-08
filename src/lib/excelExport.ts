@@ -1,8 +1,8 @@
-import * as XLSX from 'xlsx';
 import {getExamShortCode} from './examLabel';
 import type {LegerResponse, RemidiItem} from '../types';
 
-export function exportLegerToExcel(leger: LegerResponse, remidiItems: RemidiItem[]) {
+export async function exportLegerToExcel(leger: LegerResponse, remidiItems: RemidiItem[]) {
+  const XLSX = await import('xlsx');
   const wb = XLSX.utils.book_new();
   const examCode = getExamShortCode(leger.pengaturan?.judul_sumatif);
 

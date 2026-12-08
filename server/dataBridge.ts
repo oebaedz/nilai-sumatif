@@ -43,6 +43,23 @@ export interface DbNilaiRow {
 }
 
 const SUPABASE_PAGE_SIZE = 1000;
+const PENGATURAN_CACHE_TTL_MS = 10_000;
+const PROFILE_CACHE_TTL_MS = 15_000;
+
+let pengaturanCache: {data: PengaturanData; expiresAt: number} | null = null;
+const profileCache = new Map<string, {data: DbProfileRow | null; expiresAt: number}>();
+
+export function invalidatePengaturanCache(): void {
+  pengaturanCache = null;
+}
+
+export function invalidateProfileCache(id?: string): void {
+  if (id) {
+    profileCache.delete(id);
+  } else {
+    profileCache.clear();
+  }
+}
 
 function requireSupabase() {
   const supabase = getSupabaseAdmin();
@@ -72,6 +89,11 @@ async function fetchAllSupabaseRows<T>(
 }
 
 export async function dbGetPengaturan(): Promise<PengaturanData> {
+  const now = Date.now();
+  if (pengaturanCache && pengaturanCache.expiresAt > now) {
+    return pengaturanCache.data;
+  }
+
   const supabase = requireSupabase();
   const {data, error} = await supabase.from(SB_TABLES.pengaturan).select('*').eq('id', 1).maybeSingle();
   if (error || !data) {
@@ -86,12 +108,17 @@ export async function dbGetPengaturan(): Promise<PengaturanData> {
     };
   }
   const row = data as PengaturanData;
-  return {
+  const normalized: PengaturanData = {
     ...row,
     nama_app: row.nama_app || 'Nilai Sumatif',
     logo_url: row.logo_url || '',
     waha_function_name: row.waha_function_name || getDefaultWahaFunctionName(),
   };
+  pengaturanCache = {
+    data: normalized,
+    expiresAt: Date.now() + PENGATURAN_CACHE_TTL_MS,
+  };
+  return normalized;
 }
 
 export async function dbUpdatePengaturan(updates: Partial<PengaturanData>): Promise<PengaturanData> {
@@ -102,6 +129,7 @@ export async function dbUpdatePengaturan(updates: Partial<PengaturanData>): Prom
     .select('*')
     .single();
   if (error) throw new Error(error.message);
+  invalidatePengaturanCache();
   return data as PengaturanData;
 }
 
@@ -235,6 +263,20 @@ export async function dbFindProfileById(id: string): Promise<DbProfileRow | null
   return (data as DbProfileRow) || null;
 }
 
+export async function dbFindProfileByIdCached(id: string): Promise<DbProfileRow | null> {
+  const now = Date.now();
+  const cached = profileCache.get(id);
+  if (cached && cached.expiresAt > now) {
+    return cached.data;
+  }
+  const row = await dbFindProfileById(id);
+  profileCache.set(id, {
+    data: row,
+    expiresAt: Date.now() + PROFILE_CACHE_TTL_MS,
+  });
+  return row;
+}
+
 export async function dbCreateProfile(payload: {
   nama: string;
   role: UserRole;
@@ -269,6 +311,7 @@ export async function dbUpdateProfile(
     .select('id, nama, role, kelas_wali, nomor_wa, gagal_login, terkunci, aktif')
     .single();
   if (error) throw new Error(error.message);
+  invalidateProfileCache(id);
   return data as ProfilePublic;
 }
 
@@ -276,6 +319,7 @@ export async function dbDeleteProfile(id: string): Promise<{deleted: boolean}> {
   const supabase = requireSupabase();
   const {error} = await supabase.from(SB_TABLES.profiles).delete().eq('id', id);
   if (error) throw new Error(error.message);
+  invalidateProfileCache(id);
   return {deleted: true};
 }
 
@@ -285,6 +329,26 @@ export async function dbListSiswa(kelas?: string, activeOnly = true): Promise<Db
     let q = supabase.from(SB_TABLES.siswa).select('id, nama, kelas, aktif');
     if (activeOnly) q = q.eq('aktif', true);
     if (kelas) q = q.eq('kelas', kelas);
+    return q
+      .order('kelas', {ascending: true})
+      .order('nama', {ascending: true})
+      .range(from, to);
+  });
+}
+
+export async function dbListSiswaByKelasList(
+  kelasList: string[],
+  activeOnly = true
+): Promise<DbSiswaRow[]> {
+  const uniqueKelas = Array.from(new Set(kelasList.map((k) => k.trim()).filter(Boolean)));
+  if (uniqueKelas.length === 0) return [];
+  if (uniqueKelas.length === 1) {
+    return dbListSiswa(uniqueKelas[0], activeOnly);
+  }
+  const supabase = requireSupabase();
+  return fetchAllSupabaseRows<DbSiswaRow>((from, to) => {
+    let q = supabase.from(SB_TABLES.siswa).select('id, nama, kelas, aktif').in('kelas', uniqueKelas);
+    if (activeOnly) q = q.eq('aktif', true);
     return q
       .order('kelas', {ascending: true})
       .order('nama', {ascending: true})

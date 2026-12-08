@@ -37,6 +37,7 @@ import {
   dbDeleteOrArchiveSiswa,
   dbDeleteProfile,
   dbFindProfileById,
+  dbFindProfileByIdCached,
   dbFindSiswaById,
   dbGetMapelById,
   dbGetNilaiOne,
@@ -50,6 +51,7 @@ import {
   dbListNilai,
   dbListProfiles,
   dbListSiswa,
+  dbListSiswaByKelasList,
   dbListWaLogs,
   dbUpdateGuruMapel,
   dbUpdateKelas,
@@ -200,7 +202,7 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
     return;
   }
 
-  const profile = await dbFindProfileById(payload.sub);
+  const profile = await dbFindProfileByIdCached(payload.sub);
   if (!profile || !profile.aktif || profile.terkunci) {
     res.status(401).json({error: 'Akun tidak aktif atau terkunci.'});
     return;
@@ -489,16 +491,32 @@ export function createApiApp(): express.Express {
   // Dashboard overview (tracks RT/RPH readiness independently from SAS & Nilai Akhir)
   app.get('/api/dasbor', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.user!;
-    const [pengaturan, kelasRows, mapelRows, siswaRows, nilaiRows, mappings, profiles] =
-      await Promise.all([
-        dbGetPengaturan(),
-        dbListKelas(true),
-        dbListMapel(true),
-        dbListSiswa(),
-        dbListNilai(),
-        dbListGuruMapel(),
-        dbListProfiles(true),
-      ]);
+    const [pengaturan, kelasRows, mapelRows, mappings, profiles] = await Promise.all([
+      dbGetPengaturan(),
+      dbListKelas(true),
+      dbListMapel(true),
+      dbListGuruMapel(),
+      dbListProfiles(true),
+    ]);
+
+    let siswaRows: Awaited<ReturnType<typeof dbListSiswa>> = [];
+    let nilaiRows: Awaited<ReturnType<typeof dbListNilai>> = [];
+    if (isAdminOrPanitia(user)) {
+      [siswaRows, nilaiRows] = await Promise.all([dbListSiswa(), dbListNilai()]);
+    } else {
+      const relevantKelas = Array.from(
+        new Set([
+          ...mappings.filter((m) => m.guru_id === user.id).map((m) => m.kelas),
+          ...(user.kelas_wali ? [user.kelas_wali] : []),
+        ])
+      );
+      if (relevantKelas.length > 0) {
+        siswaRows = await dbListSiswaByKelasList(relevantKelas);
+        if (siswaRows.length > 0) {
+          nilaiRows = await dbListNilai({siswaIds: siswaRows.map((s) => s.id)});
+        }
+      }
+    }
 
     const siswaByKelas = new Map<string, string[]>();
     for (const s of siswaRows) {
@@ -649,18 +667,34 @@ export function createApiApp(): express.Express {
   // F2: Teacher teaching cards (Kelas + Mapel)
   app.get('/api/guru/assignments', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.user!;
-    const [pengaturan, allMappings, profiles, kelasRows, mapelRows, siswaRows, nilaiRows] =
-      await Promise.all([
-        dbGetPengaturan(),
-        dbListGuruMapel(),
-        dbListProfiles(true),
-        dbListKelas(true),
-        dbListMapel(true),
-        dbListSiswa(),
-        dbListNilai(),
-      ]);
+    const [pengaturan, allMappings, profiles, kelasRows, mapelRows] = await Promise.all([
+      dbGetPengaturan(),
+      dbListGuruMapel(),
+      dbListProfiles(true),
+      dbListKelas(true),
+      dbListMapel(true),
+    ]);
 
     const kelasMap = new Map(kelasRows.map((k) => [k.nama, k]));
+
+    let siswaRows: Awaited<ReturnType<typeof dbListSiswa>> = [];
+    let nilaiRows: Awaited<ReturnType<typeof dbListNilai>> = [];
+    if (isAdminOrPanitia(user)) {
+      [siswaRows, nilaiRows] = await Promise.all([dbListSiswa(), dbListNilai()]);
+    } else {
+      const relevantKelas = Array.from(
+        new Set([
+          ...allMappings.filter((m) => m.guru_id === user.id).map((m) => m.kelas),
+          ...(user.kelas_wali && kelasMap.has(user.kelas_wali) ? [user.kelas_wali] : []),
+        ])
+      );
+      if (relevantKelas.length > 0) {
+        siswaRows = await dbListSiswaByKelasList(relevantKelas);
+        if (siswaRows.length > 0) {
+          nilaiRows = await dbListNilai({siswaIds: siswaRows.map((s) => s.id)});
+        }
+      }
+    }
     const mapelMap = new Map(mapelRows.map((m) => [m.id, m]));
     const profileMap = new Map(profiles.map((p) => [p.id, p]));
 
@@ -1126,12 +1160,33 @@ export function createApiApp(): express.Express {
     const filterKelas = String(req.query.kelas || '').trim();
     const filterMapelId = String(req.query.mapelId || '').trim();
 
-    const [userMappings, mapelRows, siswaRows, nilaiRows] = await Promise.all([
+    const [userMappings, mapelRows] = await Promise.all([
       isAdminOrPanitia(user) ? Promise.resolve([]) : dbListGuruMapel(user.id),
       dbListMapel(true),
-      dbListSiswa(filterKelas || undefined),
-      dbListNilai(),
     ]);
+
+    let siswaRows: Awaited<ReturnType<typeof dbListSiswa>> = [];
+    if (filterKelas) {
+      siswaRows = await dbListSiswa(filterKelas);
+    } else if (isAdminOrPanitia(user)) {
+      siswaRows = await dbListSiswa();
+    } else {
+      const relevantKelas = Array.from(
+        new Set([
+          ...userMappings.map((m) => m.kelas),
+          ...(user.kelas_wali ? [user.kelas_wali] : []),
+        ])
+      );
+      siswaRows = await dbListSiswaByKelasList(relevantKelas);
+    }
+
+    const nilaiRows =
+      siswaRows.length > 0
+        ? await dbListNilai({
+            mapelId: filterMapelId || undefined,
+            siswaIds: siswaRows.map((s) => s.id),
+          })
+        : [];
 
     const taughtPairs = new Set(userMappings.map((m) => `${m.kelas}|${m.mapel_id}`));
     const nilaiMap = new Map<string, {sas: number | null; rt: number | null; rph: number | null}>();
@@ -1184,16 +1239,24 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const [pengaturan, kelasRows, mapelRows, siswaRows, nilaiRows, mappings, profiles] =
-      await Promise.all([
-        dbGetPengaturan(),
-        dbListKelas(true),
-        dbListMapel(true),
-        dbListSiswa(),
-        dbListNilai(),
-        dbListGuruMapel(),
-        dbListProfiles(true),
-      ]);
+    const [pengaturan, kelasRows, mapelRows, mappings, profiles] = await Promise.all([
+      dbGetPengaturan(),
+      dbListKelas(true),
+      dbListMapel(true),
+      dbListGuruMapel(),
+      dbListProfiles(true),
+    ]);
+
+    let siswaRows: Awaited<ReturnType<typeof dbListSiswa>> = [];
+    let nilaiRows: Awaited<ReturnType<typeof dbListNilai>> = [];
+    if (isAdminOrPanitia(user)) {
+      [siswaRows, nilaiRows] = await Promise.all([dbListSiswa(), dbListNilai()]);
+    } else if (user.kelas_wali) {
+      siswaRows = await dbListSiswa(user.kelas_wali);
+      if (siswaRows.length > 0) {
+        nilaiRows = await dbListNilai({siswaIds: siswaRows.map((s) => s.id)});
+      }
+    }
 
     const profileNameMap = new Map(profiles.map((p) => [p.id, p.nama]));
     const guruByCell = new Map<string, string[]>();

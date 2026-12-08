@@ -12,21 +12,93 @@ import {
   Shield,
   Table2,
 } from 'lucide-react';
-import {useCallback, useEffect, useState} from 'react';
-import {AdminHubView} from './components/AdminHubView';
-import {CompletenessView} from './components/CompletenessView';
+import {lazy, Suspense, useCallback, useEffect, useState} from 'react';
 import {DashboardView} from './components/DashboardView';
 import {GradeInputView} from './components/GradeInputView';
-import {LegerRemidiView} from './components/LegerRemidiView';
 import {LoginScreen} from './components/LoginScreen';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallButton';
 import {SetupGuideScreen} from './components/SetupGuideScreen';
 import {TeacherHomeView} from './components/TeacherHomeView';
 import {useToast} from './components/ToastProvider';
-import {apiFetch, setAuthToken} from './lib/api';
+import {apiFetch, clearApiCache, setAuthToken} from './lib/api';
 import type {PengaturanData, SessionUser, SystemStatus} from './types';
 
+const LegerRemidiView = lazy(() =>
+  import('./components/LegerRemidiView').then((m) => ({default: m.LegerRemidiView}))
+);
+const CompletenessView = lazy(() =>
+  import('./components/CompletenessView').then((m) => ({default: m.CompletenessView}))
+);
+const AdminHubView = lazy(() =>
+  import('./components/AdminHubView').then((m) => ({default: m.AdminHubView}))
+);
+
 type MainNavTab = 'dasbor' | 'input' | 'leger' | 'kelengkapan' | 'admin';
+
+interface RouteState {
+  tab: MainNavTab;
+  inputTarget: {kelas: string; mapelId: string} | null;
+  legerKelas?: string;
+}
+
+function parseRouteFromLocation(): RouteState {
+  const path = window.location.pathname.replace(/\/+$/, '') || '/dasbor';
+  const params = new URLSearchParams(window.location.search);
+
+  if (path === '/input') {
+    const kelas = params.get('kelas');
+    const mapelId = params.get('mapelId');
+    return {
+      tab: 'input',
+      inputTarget: kelas && mapelId ? {kelas, mapelId} : null,
+    };
+  }
+  if (path === '/leger') {
+    return {
+      tab: 'leger',
+      inputTarget: null,
+      legerKelas: params.get('kelas') || undefined,
+    };
+  }
+  if (path === '/kelengkapan') {
+    return {tab: 'kelengkapan', inputTarget: null};
+  }
+  if (path === '/admin') {
+    return {tab: 'admin', inputTarget: null};
+  }
+  return {tab: 'dasbor', inputTarget: null};
+}
+
+function buildUrlFromRoute(route: RouteState): string {
+  if (route.tab === 'input') {
+    if (route.inputTarget) {
+      const q = new URLSearchParams({
+        kelas: route.inputTarget.kelas,
+        mapelId: route.inputTarget.mapelId,
+      });
+      return `/input?${q.toString()}`;
+    }
+    return '/input';
+  }
+  if (route.tab === 'leger') {
+    if (route.legerKelas) {
+      const q = new URLSearchParams({kelas: route.legerKelas});
+      return `/leger?${q.toString()}`;
+    }
+    return '/leger';
+  }
+  return `/${route.tab}`;
+}
+
+function LazyViewFallback() {
+  return (
+    <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-2.5">
+      <div className="h-7 w-48 rounded-lg bg-slate-100 animate-pulse" />
+      <div className="h-14 rounded-xl bg-slate-100 animate-pulse" />
+      <div className="h-32 rounded-xl bg-slate-100 animate-pulse" />
+    </div>
+  );
+}
 
 export default function App() {
   const toast = useToast();
@@ -37,12 +109,40 @@ export default function App() {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [pengaturan, setPengaturan] = useState<PengaturanData | null>(null);
 
-  const [activeTab, setActiveTab] = useState<MainNavTab>('dasbor');
-  const [selectedInputTarget, setSelectedInputTarget] = useState<{
-    kelas: string;
-    mapelId: string;
-  } | null>(null);
-  const [legerInitialKelas, setLegerInitialKelas] = useState<string | undefined>(undefined);
+  const [route, setRoute] = useState<RouteState>(() => parseRouteFromLocation());
+
+  const navigate = useCallback((next: RouteState, replace = false) => {
+    setRoute(next);
+    const nextUrl = buildUrlFromRoute(next);
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    if (nextUrl !== currentUrl) {
+      if (replace) {
+        window.history.replaceState(next, '', nextUrl);
+      } else {
+        window.history.pushState(next, '', nextUrl);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setRoute(parseRouteFromLocation());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Guard restricted routes when user role doesn't allow them
+  useEffect(() => {
+    if (!user) return;
+    const isAdminOrPanitia = user.role === 'admin' || user.role === 'panitia';
+    const canSeeKelengkapan = isAdminOrPanitia || Boolean(user.kelas_wali);
+    if (route.tab === 'admin' && !isAdminOrPanitia) {
+      navigate({tab: 'dasbor', inputTarget: null}, true);
+    } else if (route.tab === 'kelengkapan' && !canSeeKelengkapan) {
+      navigate({tab: 'dasbor', inputTarget: null}, true);
+    }
+  }, [user, route.tab, navigate]);
 
   const activeBranding = pengaturan || systemStatus?.pengaturan;
 
@@ -102,12 +202,11 @@ export default function App() {
     loggedUser: SessionUser,
     nextPengaturan: PengaturanData
   ) => {
+    clearApiCache();
     setAuthToken(token);
     setUser(loggedUser);
     setPengaturan(nextPengaturan);
-    setActiveTab('dasbor');
-    setSelectedInputTarget(null);
-    setLegerInitialKelas(undefined);
+    navigate({tab: 'dasbor', inputTarget: null}, true);
     setSystemStatus((prev) => (prev ? {...prev, has_admin: true} : prev));
   };
 
@@ -117,10 +216,10 @@ export default function App() {
     } catch {
       // ignore logout network errors
     }
+    clearApiCache();
     setAuthToken(null);
     setUser(null);
-    setSelectedInputTarget(null);
-    setLegerInitialKelas(undefined);
+    navigate({tab: 'dasbor', inputTarget: null}, true);
     toast.info('Anda telah keluar dari aplikasi.');
   };
 
@@ -182,6 +281,9 @@ export default function App() {
 
   const appName = pengaturan.nama_app || 'Nilai Sumatif';
   const schoolName = pengaturan.nama_sekolah || 'SMP Darul Lughah Wal Karomah';
+  const activeTab = route.tab;
+  const selectedInputTarget = route.inputTarget;
+  const legerInitialKelas = route.legerKelas;
 
   const formatUserRole = (role: SessionUser['role'], kelasWali: string | null) => {
     const base = role === 'admin' ? 'Admin' : role === 'panitia' ? 'Panitia' : 'Guru';
@@ -225,10 +327,7 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => {
-                  setActiveTab(item.id);
-                  if (item.id !== 'input') setSelectedInputTarget(null);
-                }}
+                onClick={() => navigate({tab: item.id, inputTarget: null})}
                 className={`w-full min-h-[44px] px-3.5 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors cursor-pointer ${
                   active
                     ? 'bg-teal-50 text-teal-900 font-semibold'
@@ -322,13 +421,14 @@ export default function App() {
             <DashboardView
               key={user.id}
               user={user}
-              onGoToInput={() => setActiveTab('input')}
-              onOpenLegerKelas={(kelas) => {
-                setLegerInitialKelas(kelas);
-                setActiveTab('leger');
-              }}
-              onOpenKelengkapan={() => setActiveTab('kelengkapan')}
-              onOpenAdmin={isAdminOrPanitia ? () => setActiveTab('admin') : undefined}
+              onGoToInput={() => navigate({tab: 'input', inputTarget: null})}
+              onOpenLegerKelas={(kelas) =>
+                navigate({tab: 'leger', inputTarget: null, legerKelas: kelas})
+              }
+              onOpenKelengkapan={() => navigate({tab: 'kelengkapan', inputTarget: null})}
+              onOpenAdmin={
+                isAdminOrPanitia ? () => navigate({tab: 'admin', inputTarget: null}) : undefined
+              }
             />
           )}
 
@@ -338,7 +438,7 @@ export default function App() {
                 key={`${user.id}-${selectedInputTarget.kelas}-${selectedInputTarget.mapelId}`}
                 kelas={selectedInputTarget.kelas}
                 mapelId={selectedInputTarget.mapelId}
-                onBack={() => setSelectedInputTarget(null)}
+                onBack={() => navigate({tab: 'input', inputTarget: null})}
               />
             ) : (
               <TeacherHomeView
@@ -346,40 +446,46 @@ export default function App() {
                 user={user}
                 pengaturan={pengaturan}
                 onSelectAssignment={(kelas, mapelId) =>
-                  setSelectedInputTarget({kelas, mapelId})
+                  navigate({tab: 'input', inputTarget: {kelas, mapelId}})
                 }
-                onOpenLegerKelas={(kelas) => {
-                  setLegerInitialKelas(kelas);
-                  setActiveTab('leger');
-                }}
-                onOpenDashboard={() => setActiveTab('dasbor')}
-                onOpenAdmin={isAdminOrPanitia ? () => setActiveTab('admin') : undefined}
+                onOpenLegerKelas={(kelas) =>
+                  navigate({tab: 'leger', inputTarget: null, legerKelas: kelas})
+                }
+                onOpenDashboard={() => navigate({tab: 'dasbor', inputTarget: null})}
+                onOpenAdmin={
+                  isAdminOrPanitia ? () => navigate({tab: 'admin', inputTarget: null}) : undefined
+                }
               />
             ))}
 
           {activeTab === 'leger' && (
-            <LegerRemidiView key={user.id} user={user} initialKelas={legerInitialKelas} />
+            <Suspense fallback={<LazyViewFallback />}>
+              <LegerRemidiView key={user.id} user={user} initialKelas={legerInitialKelas} />
+            </Suspense>
           )}
 
           {activeTab === 'kelengkapan' && canSeeKelengkapan && (
-            <CompletenessView
-              key={user.id}
-              user={user}
-              pengaturan={pengaturan}
-              onOpenLegerKelas={(kelas) => {
-                setLegerInitialKelas(kelas);
-                setActiveTab('leger');
-              }}
-            />
+            <Suspense fallback={<LazyViewFallback />}>
+              <CompletenessView
+                key={user.id}
+                user={user}
+                pengaturan={pengaturan}
+                onOpenLegerKelas={(kelas) =>
+                  navigate({tab: 'leger', inputTarget: null, legerKelas: kelas})
+                }
+              />
+            </Suspense>
           )}
 
           {activeTab === 'admin' && isAdminOrPanitia && (
-            <AdminHubView
-              pengaturan={pengaturan}
-              currentUserId={user.id}
-              readOnly={user.role === 'panitia'}
-              onPengaturanChanged={(next) => setPengaturan(next)}
-            />
+            <Suspense fallback={<LazyViewFallback />}>
+              <AdminHubView
+                pengaturan={pengaturan}
+                currentUserId={user.id}
+                readOnly={user.role === 'panitia'}
+                onPengaturanChanged={(next) => setPengaturan(next)}
+              />
+            </Suspense>
           )}
         </main>
       </div>
@@ -397,10 +503,7 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => {
-                  setActiveTab(item.id);
-                  if (item.id !== 'input') setSelectedInputTarget(null);
-                }}
+                onClick={() => navigate({tab: item.id, inputTarget: null})}
                 className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
                   active ? 'text-teal-700 font-semibold' : 'text-slate-500'
                 }`}

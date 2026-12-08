@@ -1,6 +1,6 @@
 import {CheckCircle2, Eye, Info, RefreshCw, Save, Send, XCircle} from 'lucide-react';
-import {useCallback, useEffect, useState} from 'react';
-import {apiFetch} from '../lib/api';
+import {useCallback, useEffect, useRef, useState} from 'react';
+import {apiFetch, apiFetchCached, getApiCache} from '../lib/api';
 import type {PengaturanData, WahaLogItem, WahaPreviewRecipient, WahaTargetType} from '../types';
 import {useToast} from './ToastProvider';
 
@@ -44,12 +44,19 @@ export function AdminWahaPanel({pengaturan, readOnly}: Props) {
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendResults, setSendResults] = useState<SendResultItem[]>([]);
-  const [logs, setLogs] = useState<WahaLogItem[]>([]);
+  const [logs, setLogs] = useState<WahaLogItem[]>(
+    () => getApiCache<{logs: WahaLogItem[]}>('/api/admin/waha/logs')?.logs ?? []
+  );
   const [error, setError] = useState('');
+  const manualMessageRef = useRef(manualMessage);
+  manualMessageRef.current = manualMessage;
 
-  const loadLogs = useCallback(async () => {
+  const loadLogs = useCallback(async (force = false) => {
     try {
-      const res = await apiFetch<{logs: WahaLogItem[]}>('/api/admin/waha/logs');
+      const res = await apiFetchCached<{logs: WahaLogItem[]}>('/api/admin/waha/logs', {
+        force,
+        onRevalidated: (fresh) => setLogs(fresh.logs),
+      });
       setLogs(res.logs);
     } catch {
       // ignore log error silently
@@ -68,7 +75,7 @@ export function AdminWahaPanel({pengaturan, readOnly}: Props) {
         method: 'POST',
         body: JSON.stringify({
           tipe,
-          manual_message: manualMessage,
+          manual_message: manualMessageRef.current,
           target_filter: broadcastFilter,
         }),
       });
@@ -81,12 +88,15 @@ export function AdminWahaPanel({pengaturan, readOnly}: Props) {
     } finally {
       setLoadingPreview(false);
     }
-  }, [tipe, manualMessage, broadcastFilter]);
+  }, [tipe, broadcastFilter]);
 
   useEffect(() => {
     void loadPreview();
-    void loadLogs();
-  }, [tipe, broadcastFilter, loadPreview, loadLogs]);
+  }, [loadPreview]);
+
+  useEffect(() => {
+    void loadLogs(false);
+  }, [loadLogs]);
 
   const handleSaveEdgeFnName = async () => {
     const clean = edgeFnName.trim();

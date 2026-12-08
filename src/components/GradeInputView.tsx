@@ -1,6 +1,6 @@
 import {AlertCircle, ArrowLeft, Check, Loader2, Lock, Search} from 'lucide-react';
 import {useEffect, useMemo, useRef, useState} from 'react';
-import {apiFetch} from '../lib/api';
+import {apiFetch, apiFetchCached, getApiCache, setApiCache} from '../lib/api';
 import {getExamShortCode} from '../lib/examLabel';
 import type {GradeRow, MapelItem, PengaturanData} from '../types';
 import {useToast} from './ToastProvider';
@@ -65,43 +65,84 @@ export function GradeInputView({kelas, mapelId, onBack}: Props) {
     };
   }, []);
 
+  const nilaiUrl = `/api/nilai?kelas=${encodeURIComponent(kelas)}&mapelId=${encodeURIComponent(mapelId)}`;
+
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setError('');
-    for (const timer of Object.values(saveTimersRef.current)) {
-      clearTimeout(timer);
-    }
-    saveTimersRef.current = {};
-    apiFetch<{
+    const applyResponse = (
+      res: {
+        kelas: string;
+        mapel: MapelItem;
+        pengaturan: PengaturanData;
+        can_edit_rt_rph: boolean;
+        can_edit_sas: boolean;
+        rows: GradeRow[];
+      },
+      preserveDirtyDrafts: boolean
+    ) => {
+      setMapel(res.mapel);
+      setPengaturan(res.pengaturan);
+      setCanEditRtRph(res.can_edit_rt_rph);
+      setCanEditSas(res.can_edit_sas);
+      const prevRowsById = new Map(rowsRef.current.map((r) => [r.siswa_id, r]));
+      rowsRef.current = res.rows;
+      setRows(res.rows);
+      const nextDrafts: Record<string, {sas: string; rt: string; rph: string}> = {};
+      for (const r of res.rows) {
+        const existingDraft = draftsRef.current[r.siswa_id];
+        const prevRow = prevRowsById.get(r.siswa_id);
+        const isDirty =
+          preserveDirtyDrafts &&
+          existingDraft &&
+          prevRow &&
+          (existingDraft.sas !== (prevRow.sas !== null ? String(prevRow.sas) : '') ||
+            existingDraft.rt !== (prevRow.rt !== null ? String(prevRow.rt) : '') ||
+            existingDraft.rph !== (prevRow.rph !== null ? String(prevRow.rph) : ''));
+        nextDrafts[r.siswa_id] = isDirty
+          ? existingDraft
+          : {
+              sas: r.sas !== null ? String(r.sas) : '',
+              rt: r.rt !== null ? String(r.rt) : '',
+              rph: r.rph !== null ? String(r.rph) : '',
+            };
+      }
+      draftsRef.current = nextDrafts;
+      setDrafts(nextDrafts);
+    };
+
+    type NilaiResp = {
       kelas: string;
       mapel: MapelItem;
       pengaturan: PengaturanData;
       can_edit_rt_rph: boolean;
       can_edit_sas: boolean;
       rows: GradeRow[];
-    }>(`/api/nilai?kelas=${encodeURIComponent(kelas)}&mapelId=${encodeURIComponent(mapelId)}`)
+    };
+
+    const cached = getApiCache<NilaiResp>(nilaiUrl);
+    if (cached) {
+      applyResponse(cached, false);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+    setError('');
+    for (const timer of Object.values(saveTimersRef.current)) {
+      clearTimeout(timer);
+    }
+    saveTimersRef.current = {};
+
+    apiFetchCached<NilaiResp>(nilaiUrl, {
+      onRevalidated: (fresh) => {
+        if (active) applyResponse(fresh, true);
+      },
+    })
       .then((res) => {
         if (!active) return;
-        setMapel(res.mapel);
-        setPengaturan(res.pengaturan);
-        setCanEditRtRph(res.can_edit_rt_rph);
-        setCanEditSas(res.can_edit_sas);
-        rowsRef.current = res.rows;
-        setRows(res.rows);
-        const initDrafts: Record<string, {sas: string; rt: string; rph: string}> = {};
-        for (const r of res.rows) {
-          initDrafts[r.siswa_id] = {
-            sas: r.sas !== null ? String(r.sas) : '',
-            rt: r.rt !== null ? String(r.rt) : '',
-            rph: r.rph !== null ? String(r.rph) : '',
-          };
-        }
-        draftsRef.current = initDrafts;
-        setDrafts(initDrafts);
+        applyResponse(res, Boolean(cached));
       })
       .catch((err) => {
-        if (!active) return;
+        if (!active || cached) return;
         setError(err instanceof Error ? err.message : 'Gagal memuat daftar siswa.');
       })
       .finally(() => {
@@ -110,7 +151,7 @@ export function GradeInputView({kelas, mapelId, onBack}: Props) {
     return () => {
       active = false;
     };
-  }, [kelas, mapelId]);
+  }, [nilaiUrl]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -180,6 +221,16 @@ export function GradeInputView({kelas, mapelId, onBack}: Props) {
         setRows((prev) => {
           const next = prev.map((r) => (r.siswa_id === siswaId ? res.row : r));
           rowsRef.current = next;
+          if (mapel && pengaturan) {
+            setApiCache(nilaiUrl, {
+              kelas,
+              mapel,
+              pengaturan,
+              can_edit_rt_rph: canEditRtRph,
+              can_edit_sas: canEditSas,
+              rows: next,
+            });
+          }
           return next;
         });
         setCellStatus((prev) => ({...prev, [key]: 'saved'}));

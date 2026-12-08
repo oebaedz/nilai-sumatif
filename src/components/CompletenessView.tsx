@@ -1,6 +1,6 @@
 import {CheckCircle2, XCircle} from 'lucide-react';
 import {useEffect, useMemo, useState} from 'react';
-import {apiFetch} from '../lib/api';
+import {apiFetchCached, getApiCache} from '../lib/api';
 import {getExamShortCode} from '../lib/examLabel';
 import type {CompletenessResponse, PengaturanData, SessionUser} from '../types';
 
@@ -10,29 +10,47 @@ interface Props {
   onOpenLegerKelas: (kelas: string) => void;
 }
 
+function resolveInitialKelas(res: CompletenessResponse | undefined, kelasWali: string | null): string {
+  if (!res || res.kelas_list.length === 0) return '';
+  return kelasWali && res.kelas_list.some((k) => k.nama === kelasWali)
+    ? kelasWali
+    : res.kelas_list[0].nama;
+}
+
 export function CompletenessView({user, pengaturan, onOpenLegerKelas}: Props) {
-  const [data, setData] = useState<CompletenessResponse | null>(null);
-  const [selectedKelas, setSelectedKelas] = useState<string>('');
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<CompletenessResponse | null>(
+    () => getApiCache<CompletenessResponse>('/api/kelengkapan') ?? null
+  );
+  const [selectedKelas, setSelectedKelas] = useState<string>(() =>
+    resolveInitialKelas(getApiCache<CompletenessResponse>('/api/kelengkapan'), user.kelas_wali)
+  );
+  const [loading, setLoading] = useState(() => !getApiCache('/api/kelengkapan'));
   const [error, setError] = useState('');
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    apiFetch<CompletenessResponse>('/api/kelengkapan')
+    const cached = getApiCache<CompletenessResponse>('/api/kelengkapan');
+    if (cached) {
+      setData(cached);
+      setSelectedKelas((prev) => prev || resolveInitialKelas(cached, user.kelas_wali));
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+    apiFetchCached<CompletenessResponse>('/api/kelengkapan', {
+      onRevalidated: (fresh) => {
+        if (!active) return;
+        setData(fresh);
+        setSelectedKelas((prev) => prev || resolveInitialKelas(fresh, user.kelas_wali));
+      },
+    })
       .then((res) => {
         if (!active) return;
         setData(res);
-        if (res.kelas_list.length > 0) {
-          setSelectedKelas(
-            user.kelas_wali && res.kelas_list.some((k) => k.nama === user.kelas_wali)
-              ? user.kelas_wali
-              : res.kelas_list[0].nama
-          );
-        }
+        setSelectedKelas((prev) => prev || resolveInitialKelas(res, user.kelas_wali));
       })
       .catch((err) => {
-        if (!active) return;
+        if (!active || cached) return;
         setError(err instanceof Error ? err.message : 'Gagal memuat rekap kelengkapan.');
       })
       .finally(() => {

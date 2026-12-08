@@ -1,6 +1,6 @@
 import {AlertTriangle, Download, Edit3, Lock, X} from 'lucide-react';
 import {useCallback, useEffect, useMemo, useState} from 'react';
-import {apiFetch} from '../lib/api';
+import {apiFetch, apiFetchCached, getApiCache} from '../lib/api';
 import {getExamShortCode} from '../lib/examLabel';
 import {exportLegerToExcel} from '../lib/excelExport';
 import type {
@@ -27,13 +27,26 @@ interface SelectedCellModal {
 
 export function LegerRemidiView({user, initialKelas}: Props) {
   const toast = useToast();
+  const initialTargetKelas = initialKelas || user.kelas_wali || '';
+  const initialLegerUrl = initialTargetKelas
+    ? `/api/leger?kelas=${encodeURIComponent(initialTargetKelas)}`
+    : '/api/leger';
+  const initialLegerCache = getApiCache<LegerResponse>(initialLegerUrl);
+  const initialRemidiCache = initialTargetKelas
+    ? getApiCache<{items: RemidiItem[]}>(`/api/remidi?kelas=${encodeURIComponent(initialTargetKelas)}`)
+    : undefined;
+
   const [subTab, setSubTab] = useState<'leger' | 'remidi'>('leger');
-  const [kelasList, setKelasList] = useState<KelasItem[]>([]);
-  const [selectedKelas, setSelectedKelas] = useState<string>(initialKelas || user.kelas_wali || '');
-  const [leger, setLeger] = useState<LegerResponse | null>(null);
-  const [remidiList, setRemidiList] = useState<RemidiItem[]>([]);
+  const [kelasList, setKelasList] = useState<KelasItem[]>(
+    () => initialLegerCache?.accessible_kelas ?? []
+  );
+  const [selectedKelas, setSelectedKelas] = useState<string>(initialTargetKelas);
+  const [leger, setLeger] = useState<LegerResponse | null>(() => initialLegerCache ?? null);
+  const [remidiList, setRemidiList] = useState<RemidiItem[]>(
+    () => initialRemidiCache?.items ?? []
+  );
   const [filterRemidiMapel, setFilterRemidiMapel] = useState<string>('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !initialLegerCache);
   const [error, setError] = useState('');
 
   // Modal state for cell inspect/edit
@@ -50,31 +63,76 @@ export function LegerRemidiView({user, initialKelas}: Props) {
     }
   }, [initialKelas]);
 
-  const loadData = useCallback(async (kelasName?: string) => {
-    setLoading(true);
+  const loadData = useCallback(async (kelasName?: string, force = false) => {
+    const legerUrl = kelasName ? `/api/leger?kelas=${encodeURIComponent(kelasName)}` : '/api/leger';
+    const remidiUrlKnown = kelasName
+      ? `/api/remidi?kelas=${encodeURIComponent(kelasName)}`
+      : null;
+
+    const cachedLeger = !force ? getApiCache<LegerResponse>(legerUrl) : undefined;
+    const cachedRemidi =
+      !force && remidiUrlKnown ? getApiCache<{items: RemidiItem[]}>(remidiUrlKnown) : undefined;
+
+    if (cachedLeger) {
+      setLeger(cachedLeger);
+      setKelasList(cachedLeger.accessible_kelas || []);
+      if (cachedRemidi) setRemidiList(cachedRemidi.items);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError('');
+
     try {
-      const legerRes = await apiFetch<LegerResponse>(
-        kelasName ? `/api/leger?kelas=${encodeURIComponent(kelasName)}` : '/api/leger'
-      );
-      const resolvedKelas = legerRes.kelas;
-      const remidiRes = await apiFetch<{items: RemidiItem[]}>(
-        `/api/remidi?kelas=${encodeURIComponent(resolvedKelas)}`
-      );
-      setLeger(legerRes);
-      setKelasList(legerRes.accessible_kelas || []);
-      setSelectedKelas(resolvedKelas);
-      setRemidiList(remidiRes.items);
+      if (remidiUrlKnown) {
+        const [legerRes, remidiRes] = await Promise.all([
+          apiFetchCached<LegerResponse>(legerUrl, {
+            force,
+            onRevalidated: (fresh) => {
+              setLeger(fresh);
+              setKelasList(fresh.accessible_kelas || []);
+            },
+          }),
+          apiFetchCached<{items: RemidiItem[]}>(remidiUrlKnown, {
+            force,
+            onRevalidated: (fresh) => setRemidiList(fresh.items),
+          }),
+        ]);
+        setLeger(legerRes);
+        setKelasList(legerRes.accessible_kelas || []);
+        setSelectedKelas(legerRes.kelas);
+        setRemidiList(remidiRes.items);
+      } else {
+        const legerRes = await apiFetchCached<LegerResponse>(legerUrl, {
+          force,
+          onRevalidated: (fresh) => {
+            setLeger(fresh);
+            setKelasList(fresh.accessible_kelas || []);
+          },
+        });
+        const resolvedKelas = legerRes.kelas;
+        const remidiUrl = `/api/remidi?kelas=${encodeURIComponent(resolvedKelas)}`;
+        const remidiRes = await apiFetchCached<{items: RemidiItem[]}>(remidiUrl, {
+          force,
+          onRevalidated: (fresh) => setRemidiList(fresh.items),
+        });
+        setLeger(legerRes);
+        setKelasList(legerRes.accessible_kelas || []);
+        setSelectedKelas(resolvedKelas);
+        setRemidiList(remidiRes.items);
+      }
     } catch (err) {
-      setLeger(null);
-      setError(err instanceof Error ? err.message : 'Gagal memuat leger kelas.');
+      if (!cachedLeger) {
+        setLeger(null);
+        setError(err instanceof Error ? err.message : 'Gagal memuat leger kelas.');
+      }
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadData(selectedKelas || undefined);
+    void loadData(selectedKelas || undefined, false);
   }, [selectedKelas, loadData]);
 
   const openCellModal = (siswaId: string, siswaNama: string, mapel: MapelItem, cell: LegerCell) => {
@@ -114,7 +172,7 @@ export function LegerRemidiView({user, initialKelas}: Props) {
       });
       toast.success(`Nilai ${selectedCell.siswaNama} (${selectedCell.mapel.nama}) diperbarui.`);
       setSelectedCell(null);
-      await loadData(selectedKelas);
+      await loadData(selectedKelas, true);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal menyimpan perubahan nilai.';
       setCellSaveError(msg);
@@ -124,9 +182,9 @@ export function LegerRemidiView({user, initialKelas}: Props) {
     }
   };
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     if (!leger) return;
-    exportLegerToExcel(leger, remidiList);
+    await exportLegerToExcel(leger, remidiList);
     toast.success(`File Excel Leger Kelas ${leger.kelas} berhasil diunduh.`);
   };
 

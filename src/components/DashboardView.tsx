@@ -1,6 +1,6 @@
 import {ArrowRight, CheckCircle2, ClipboardList, Lock, Table2} from 'lucide-react';
 import {useEffect, useState} from 'react';
-import {apiFetch} from '../lib/api';
+import {apiFetchCached, getApiCache} from '../lib/api';
 import {getExamShortCode} from '../lib/examLabel';
 import type {DashboardData, SessionUser} from '../types';
 
@@ -19,20 +19,34 @@ export function DashboardView({
   onOpenKelengkapan,
   onOpenAdmin,
 }: Props) {
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<DashboardData | null>(
+    () => getApiCache<DashboardData>('/api/dasbor') ?? null
+  );
+  const [loading, setLoading] = useState(() => !getApiCache('/api/dasbor'));
   const [error, setError] = useState('');
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
+    const cached = getApiCache<DashboardData>('/api/dasbor');
+    if (cached) {
+      setData(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError('');
-    apiFetch<DashboardData>('/api/dasbor')
+    apiFetchCached<DashboardData>('/api/dasbor', {
+      onRevalidated: (fresh) => {
+        if (active) setData(fresh);
+      },
+    })
       .then((res) => {
         if (active) setData(res);
       })
       .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : 'Gagal memuat dasbor.');
+        if (active && !cached) {
+          setError(err instanceof Error ? err.message : 'Gagal memuat dasbor.');
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
