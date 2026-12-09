@@ -78,6 +78,10 @@ function invalidateAfterMutation(url: string): void {
     clearApiCache();
     return;
   }
+  if (path.startsWith('/api/rapor/')) {
+    invalidateApiCache(['/api/rapor/']);
+    return;
+  }
   invalidateApiCache([path]);
 }
 

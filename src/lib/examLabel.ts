@@ -1,29 +1,29 @@
 /**
- * Derives a concise exam column code (e.g. "SAT", "SAS", "STS")
+ * Derives a concise exam column code (e.g. "ASAT", "ASAS", "ASTS")
  * from the configured assessment title in Profil Sekolah.
  */
 export function getExamShortCode(judulSumatif?: string | null): string {
   const raw = (judulSumatif || '').trim();
-  if (!raw) return 'SAS';
+  if (!raw) return 'ASAS';
 
-  // Explicit prefix like "SAT - Sumatif Akhir Tahun" or parenthetical "(SAT)"
+  // Explicit prefix like "ASAT - Asesmen Sumatif Akhir Tahun" or parenthetical "(ASAT)"
   const parenMatch = raw.match(/\(([A-Z0-9]{2,6})\)/);
   if (parenMatch) return parenMatch[1];
 
   const prefixMatch = raw.match(/^([A-Z0-9]{2,6})\s*[-–:|]/);
   if (prefixMatch) return prefixMatch[1];
 
+  const standaloneCode = raw.match(/\b(ASAT|ASAS|ASTS|ASTT|PSAT|PSAS|SAT|SAS|STS|PAT|PAS|PTS|UAS|UTS)\b/);
+  if (standaloneCode) return standaloneCode[1];
+
   const lower = raw.toLowerCase();
   if (lower.includes('penilaian akhir tahun')) return 'PAT';
   if (lower.includes('penilaian akhir semester')) return 'PAS';
   if (lower.includes('penilaian tengah semester')) return 'PTS';
-  if (lower.includes('akhir tahun')) return 'SAT';
-  if (lower.includes('akhir semester')) return 'SAS';
-  if (lower.includes('tengah semester')) return 'STS';
-  if (lower.includes('tengah tahun')) return 'STT';
-
-  const standaloneCode = raw.match(/\b(PSAT|PSAS|ASAT|ASAS|SAT|SAS|STS|PAT|PAS|PTS|UAS|UTS)\b/);
-  if (standaloneCode) return standaloneCode[1];
+  if (lower.includes('akhir tahun')) return 'ASAT';
+  if (lower.includes('akhir semester')) return 'ASAS';
+  if (lower.includes('tengah semester')) return 'ASTS';
+  if (lower.includes('tengah tahun')) return 'ASTT';
 
   const words = raw
     .replace(/[^a-zA-Z0-9\s]/g, ' ')
@@ -38,5 +38,5 @@ export function getExamShortCode(judulSumatif?: string | null): string {
     if (initials.length >= 2) return initials;
   }
 
-  return 'SAS';
+  return 'ASAS';
 }

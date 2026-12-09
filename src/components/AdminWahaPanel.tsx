@@ -18,7 +18,7 @@ interface Props {
 }
 
 function buildDefaultBroadcastTemplate(pengaturan?: PengaturanData): string {
-  const judul = (pengaturan?.judul_sumatif || 'Sumatif Akhir Semester').trim();
+  const judul = (pengaturan?.judul_sumatif || 'Asesmen Sumatif Akhir Semester').trim();
   const appName = (pengaturan?.nama_app || 'Nilai Sumatif').trim();
   return `Assalamu'alaikum {nama},\nMohon memperhatikan pengisian nilai ${judul.toLowerCase()} di aplikasi ${appName}. Terima kasih.`;
 }

@@ -28,7 +28,9 @@ import {
 import {hashPin, signSessionToken, verifyPin, verifySessionToken} from './crypto.js';
 import {
   dbBatchInsertSiswa,
+  dbBatchSaveRaporAbsensiCatatan,
   dbBatchUpsertNilai,
+  dbBatchUpsertSiswaIdentitas,
   dbClearAllGuruMapel,
   dbCreateProfile,
   dbDeleteGuruMapel,
@@ -42,6 +44,7 @@ import {
   dbGetMapelById,
   dbGetNilaiOne,
   dbGetPengaturan,
+  dbGetRaporKelasBundle,
   dbInsertSiswa,
   dbInsertWaLog,
   dbListGuruMapel,
@@ -52,13 +55,16 @@ import {
   dbListProfiles,
   dbListSiswa,
   dbListSiswaByKelasList,
+  dbListSiswaIdentitas,
   dbListWaLogs,
+  dbSaveRaporSiswa,
   dbUpdateGuruMapel,
   dbUpdateKelas,
   dbUpdateMapel,
   dbUpdatePengaturan,
   dbUpdateProfile,
   dbUpdateSiswa,
+  dbUpdateSiswaIdentitas,
   dbUpsertGuruMapel,
   dbUpsertKelas,
   dbUpsertMapel,
@@ -240,6 +246,12 @@ function requireAdminRead(req: AuthedRequest, res: Response, next: NextFunction)
 
 function isValidPinFormat(pin: string): boolean {
   return /^\d{4}$/.test(pin);
+}
+
+function normalizeNisn(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/\s+/g, '')
+    .trim();
 }
 
 function installApiAsyncBoundary(app: express.Express) {
@@ -829,7 +841,7 @@ export function createApiApp(): express.Express {
           assignedGurus.length > 0
             ? assignedGurus.map((g) => g.nama).join(', ')
             : mInfo.hanya_sas
-              ? 'Admin (Hanya SAS)'
+              ? 'Admin (Hanya ASAS)'
               : 'Belum ada pengampu',
         is_own_subject: isOwnSubject,
         can_edit: canEdit,
@@ -956,12 +968,12 @@ export function createApiApp(): express.Express {
     }
 
     if (hasSas && user.role !== 'admin') {
-      res.status(403).json({error: 'Hanya Admin yang boleh mengubah nilai SAS.'});
+      res.status(403).json({error: 'Hanya Admin yang boleh mengubah nilai ASAS.'});
       return;
     }
 
     if ((hasRt || hasRph) && mapel.hanya_sas) {
-      res.status(400).json({error: `Mata pelajaran ${mapel.nama} hanya menggunakan nilai SAS.`});
+      res.status(400).json({error: `Mata pelajaran ${mapel.nama} hanya menggunakan nilai ASAS.`});
       return;
     }
 
@@ -991,7 +1003,7 @@ export function createApiApp(): express.Express {
     if (hasSas) {
       const parsed = parseScoreValue(req.body.sas);
       if (!parsed.valid) {
-        res.status(400).json({error: 'Nilai SAS harus bilangan bulat antara 0 sampai 100.'});
+        res.status(400).json({error: 'Nilai ASAS harus bilangan bulat antara 0 sampai 100.'});
         return;
       }
       nextSas = parsed.value;
@@ -1344,6 +1356,9 @@ export function createApiApp(): express.Express {
     if (typeof req.body?.input_dibuka === 'boolean') {
       updates.input_dibuka = req.body.input_dibuka;
     }
+    if (typeof req.body?.menu_rapor_aktif === 'boolean') {
+      updates.menu_rapor_aktif = req.body.menu_rapor_aktif;
+    }
     if (typeof req.body?.nama_sekolah === 'string' && req.body.nama_sekolah.trim()) {
       updates.nama_sekolah = req.body.nama_sekolah.trim().slice(0, 120);
     }
@@ -1379,6 +1394,30 @@ export function createApiApp(): express.Express {
     }
     if (typeof req.body?.waha_function_name === 'string' && req.body.waha_function_name.trim()) {
       updates.waha_function_name = req.body.waha_function_name.trim();
+    }
+    if (typeof req.body?.npsn === 'string') {
+      updates.npsn = req.body.npsn.trim().slice(0, 30);
+    }
+    if (typeof req.body?.alamat_sekolah === 'string') {
+      updates.alamat_sekolah = req.body.alamat_sekolah.trim().slice(0, 200);
+    }
+    if (typeof req.body?.semester === 'string' && req.body.semester.trim()) {
+      updates.semester = req.body.semester.trim().slice(0, 30);
+    }
+    if (typeof req.body?.tahun_ajaran === 'string' && req.body.tahun_ajaran.trim()) {
+      updates.tahun_ajaran = req.body.tahun_ajaran.trim().slice(0, 30);
+    }
+    if (typeof req.body?.kota_ttd === 'string' && req.body.kota_ttd.trim()) {
+      updates.kota_ttd = req.body.kota_ttd.trim().slice(0, 60);
+    }
+    if (typeof req.body?.tanggal_rapor === 'string' && req.body.tanggal_rapor.trim()) {
+      updates.tanggal_rapor = req.body.tanggal_rapor.trim().slice(0, 60);
+    }
+    if (typeof req.body?.nama_kepsek === 'string' && req.body.nama_kepsek.trim()) {
+      updates.nama_kepsek = req.body.nama_kepsek.trim().slice(0, 120);
+    }
+    if (typeof req.body?.nip_kepsek === 'string') {
+      updates.nip_kepsek = req.body.nip_kepsek.trim().slice(0, 60);
     }
 
     const updated = await dbUpdatePengaturan(updates);
@@ -1651,6 +1690,7 @@ export function createApiApp(): express.Express {
   app.post('/api/admin/siswa', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const nama = String(req.body?.nama || '').trim();
     const kelas = String(req.body?.kelas || '').trim();
+    const nisn = normalizeNisn(req.body?.nisn);
     if (!nama || !kelas) {
       res.status(400).json({error: 'Nama siswa dan kelas wajib diisi.'});
       return;
@@ -1660,7 +1700,7 @@ export function createApiApp(): express.Express {
       const nextOrder = existingKelas.reduce((max, k) => Math.max(max, k.urutan), 0) + 1;
       await dbUpsertKelas(kelas, nextOrder);
     }
-    const siswa = await dbInsertSiswa(nama, kelas);
+    const siswa = await dbInsertSiswa(nama, kelas, nisn || undefined);
     res.json({siswa});
   });
 
@@ -1688,60 +1728,141 @@ export function createApiApp(): express.Express {
     res.json(result);
   });
 
-  // Admin TSV Import 1: Siswa + SAS (wide format, batch-optimized, preserves existing RT & RPH)
-  app.post('/api/admin/import/siswa-sas', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
+  // Admin & Wali Kelas: Student Identity for Rapor Halaman 1
+  app.get('/api/admin/siswa-identitas', requireAuth, requireAdminRead, async (req: AuthedRequest, res) => {
+    const filterKelas = typeof req.query.kelas === 'string' ? req.query.kelas.trim() : undefined;
+    const includeInactive = req.query.include_inactive === 'true';
+    const result = await dbListSiswaIdentitas(filterKelas || undefined, !includeInactive);
+    res.json({
+      siswa: result.rows,
+      migration_required: result.migration_required,
+    });
+  });
+
+  app.patch('/api/admin/siswa/:id/identitas', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    if (user.role === 'panitia') {
+      res.status(403).json({error: 'Peran Panitia bersifat hanya-baca.'});
+      return;
+    }
+
+    const existing = await dbFindSiswaById(req.params.id);
+    if (!existing) {
+      res.status(404).json({error: 'Siswa tidak ditemukan.'});
+      return;
+    }
+
+    if (user.role !== 'admin' && user.kelas_wali !== existing.kelas) {
+      res.status(403).json({error: 'Anda tidak memiliki akses mengubah identitas siswa kelas ini.'});
+      return;
+    }
+
+    const identityKeys = [
+      'nis',
+      'nisn',
+      'jenis_kelamin',
+      'tempat_lahir',
+      'tanggal_lahir',
+      'agama',
+      'status_keluarga',
+      'anak_ke',
+      'alamat',
+      'sekolah_asal',
+      'diterima_kelas',
+      'diterima_tanggal',
+      'nama_ayah',
+      'nama_ibu',
+      'pekerjaan_ayah',
+      'pekerjaan_ibu',
+    ] as const;
+
+    const updates: Record<string, string> = {};
+    for (const k of identityKeys) {
+      if (typeof req.body?.[k] === 'string') {
+        updates[k] = req.body[k].trim().slice(0, k === 'alamat' ? 250 : 120);
+      }
+    }
+
+    if (Object.keys(updates).length === 0) {
+      res.status(400).json({error: 'Tidak ada data identitas yang diperbarui.'});
+      return;
+    }
+
+    const siswa = await dbUpdateSiswaIdentitas(req.params.id, updates);
+    res.json({siswa});
+  });
+
+  // Admin TSV Import: Identitas Siswa (Rapor Halaman 1, NISN-first matching)
+  app.post('/api/admin/import/identitas-siswa', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
     const autoCreateKelas = Boolean(req.body?.auto_create_kelas ?? true);
 
     if (rows.length === 0) {
-      res.status(400).json({error: 'Tidak ada baris data siswa untuk diimpor.'});
+      res.status(400).json({error: 'Tidak ada baris identitas siswa untuk diimpor.'});
       return;
     }
 
-    const [existingKelas, existingMapel, existingSiswa, existingNilai] = await Promise.all([
+    const [existingKelas, existingSiswaBundle] = await Promise.all([
       dbListKelas(false),
-      dbListMapel(true),
-      dbListSiswa(undefined, false),
-      dbListNilai(),
+      dbListSiswaIdentitas(undefined, false),
     ]);
+    const existingSiswa = existingSiswaBundle.rows;
 
     const kelasMap = new Map(existingKelas.map((k) => [k.nama, k]));
     let nextKelasOrder = existingKelas.reduce((max, k) => Math.max(max, k.urutan), 0) + 1;
 
-    const mapelByNormalizedName = new Map<string, string>();
-    for (const m of existingMapel) {
-      mapelByNormalizedName.set(normalizeName(m.nama), m.id);
-    }
-
-    const siswaByKey = new Map<string, {id: string; aktif: boolean; nama: string; kelas: string}>();
+    const existingByNisn = new Map<string, {id: string; nama: string; kelas: string}>();
+    const existingByKelasNama = new Map<string, {id: string; nama: string; kelas: string}>();
     for (const s of existingSiswa) {
-      siswaByKey.set(`${s.kelas}|${normalizeName(s.nama)}`, s);
+      const cleanNisn = normalizeNisn(s.nisn);
+      if (cleanNisn && !existingByNisn.has(cleanNisn)) {
+        existingByNisn.set(cleanNisn, {id: s.id, nama: s.nama, kelas: s.kelas});
+      }
+      existingByKelasNama.set(`${s.kelas}|${normalizeName(s.nama)}`, {
+        id: s.id,
+        nama: s.nama,
+        kelas: s.kelas,
+      });
     }
 
-    const nilaiMap = new Map(
-      existingNilai.map((n) => [`${n.siswa_id}|${n.mapel_id}`, n])
-    );
+    const upsertMap = new Map<
+      string,
+      {
+        id?: string;
+        nama: string;
+        kelas: string;
+        nis: string;
+        nisn: string;
+        jenis_kelamin: string;
+        tempat_lahir: string;
+        tanggal_lahir: string;
+        agama: string;
+        status_keluarga: string;
+        anak_ke: string;
+        alamat: string;
+        sekolah_asal: string;
+        diterima_kelas: string;
+        diterima_tanggal: string;
+        nama_ayah: string;
+        nama_ibu: string;
+        pekerjaan_ayah: string;
+        pekerjaan_ibu: string;
+      }
+    >();
 
-    let insertedStudents = 0;
-    let updatedStudents = 0;
+    let created = 0;
+    let updated = 0;
+    let matchedByNisn = 0;
+    let matchedByName = 0;
     const errors: string[] = [];
-
-    const validRows: Array<{
-      rowIdx: number;
-      kelas: string;
-      nama: string;
-      key: string;
-      scores: Record<string, unknown>;
-    }> = [];
-    const studentsToUpsert = new Map<string, {nama: string; kelas: string}>();
 
     for (let idx = 0; idx < rows.length; idx++) {
       const r = rows[idx];
       const kelas = String(r?.kelas || '').trim();
-      const nama = String(r?.nama || '').trim();
-      const scores = (r?.scores && typeof r.scores === 'object' ? r.scores : {}) as Record<string, unknown>;
+      const rawNama = String(r?.nama || '').trim();
+      const cleanNisn = normalizeNisn(r?.nisn);
 
-      if (!kelas || !nama) {
+      if (!kelas || !rawNama) {
         errors.push(`Baris ${idx + 1}: Kelas atau Nama Siswa kosong.`);
         continue;
       }
@@ -1759,27 +1880,221 @@ export function createApiApp(): express.Express {
         kelasMap.set(kelas, reactivated);
       }
 
-      const key = `${kelas}|${normalizeName(nama)}`;
-      const existingS = siswaByKey.get(key);
-      if (!existingS) {
-        if (!studentsToUpsert.has(key)) {
-          studentsToUpsert.set(key, {nama, kelas});
-          insertedStudents++;
+      const byNisn = cleanNisn ? existingByNisn.get(cleanNisn) : undefined;
+      const byNameKey = `${kelas}|${normalizeName(rawNama)}`;
+      const byName = existingByKelasNama.get(byNameKey);
+      const matched = byNisn || byName;
+
+      const dedupKey = matched ? `id:${matched.id}` : cleanNisn ? `nisn:${cleanNisn}` : `kn:${byNameKey}`;
+
+      if (matched) {
+        if (!upsertMap.has(dedupKey)) {
+          updated++;
+          if (byNisn) {
+            matchedByNisn++;
+          } else {
+            matchedByName++;
+          }
         }
-      } else {
-        if (!existingS.aktif && !studentsToUpsert.has(key)) {
-          studentsToUpsert.set(key, {nama: existingS.nama, kelas: existingS.kelas});
-        }
-        updatedStudents++;
+      } else if (!upsertMap.has(dedupKey)) {
+        created++;
       }
 
-      validRows.push({rowIdx: idx, kelas, nama, key, scores});
+      const clean = (v: unknown, maxLen = 120) => String(v ?? '').trim().slice(0, maxLen);
+
+      upsertMap.set(dedupKey, {
+        ...(matched ? {id: matched.id} : {}),
+        kelas: matched ? matched.kelas : kelas,
+        nama: matched ? matched.nama : rawNama,
+        nis: clean(r?.nis),
+        nisn: cleanNisn.slice(0, 40),
+        jenis_kelamin: clean(r?.jenis_kelamin),
+        tempat_lahir: clean(r?.tempat_lahir),
+        tanggal_lahir: clean(r?.tanggal_lahir),
+        agama: clean(r?.agama) || 'Islam',
+        status_keluarga: clean(r?.status_keluarga),
+        anak_ke: clean(r?.anak_ke),
+        alamat: clean(r?.alamat, 250),
+        sekolah_asal: clean(r?.sekolah_asal),
+        diterima_kelas: clean(r?.diterima_kelas),
+        diterima_tanggal: clean(r?.diterima_tanggal),
+        nama_ayah: clean(r?.nama_ayah),
+        nama_ibu: clean(r?.nama_ibu),
+        pekerjaan_ayah: clean(r?.pekerjaan_ayah),
+        pekerjaan_ibu: clean(r?.pekerjaan_ibu),
+      });
     }
 
+    const payloads = Array.from(upsertMap.values());
+    if (payloads.length > 0) {
+      await dbBatchUpsertSiswaIdentitas(payloads);
+    }
+
+    res.json({
+      created,
+      updated,
+      matched_by_nisn: matchedByNisn,
+      matched_by_name: matchedByName,
+      errors,
+    });
+  });
+
+  // Admin TSV Import 1: Siswa + ASAS (wide format, NISN-first matching, preserves existing RT & RPH)
+  app.post('/api/admin/import/siswa-sas', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
+    const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+    const autoCreateKelas = Boolean(req.body?.auto_create_kelas ?? true);
+
+    if (rows.length === 0) {
+      res.status(400).json({error: 'Tidak ada baris data siswa untuk diimpor.'});
+      return;
+    }
+
+    const [existingKelas, existingMapel, existingSiswaBundle, existingNilai] = await Promise.all([
+      dbListKelas(false),
+      dbListMapel(true),
+      dbListSiswaIdentitas(undefined, false),
+      dbListNilai(),
+    ]);
+    const existingSiswa = existingSiswaBundle.rows;
+
+    const kelasMap = new Map(existingKelas.map((k) => [k.nama, k]));
+    let nextKelasOrder = existingKelas.reduce((max, k) => Math.max(max, k.urutan), 0) + 1;
+
+    const mapelByNormalizedName = new Map<string, string>();
+    for (const m of existingMapel) {
+      mapelByNormalizedName.set(normalizeName(m.nama), m.id);
+    }
+
+    const siswaByNisn = new Map<string, {id: string; aktif: boolean; nama: string; kelas: string; nisn: string}>();
+    const siswaByKey = new Map<string, {id: string; aktif: boolean; nama: string; kelas: string; nisn: string}>();
+    for (const s of existingSiswa) {
+      const cleanNisn = normalizeNisn(s.nisn);
+      if (cleanNisn && !siswaByNisn.has(cleanNisn)) {
+        siswaByNisn.set(cleanNisn, s);
+      }
+      siswaByKey.set(`${s.kelas}|${normalizeName(s.nama)}`, s);
+    }
+
+    const nilaiMap = new Map(
+      existingNilai.map((n) => [`${n.siswa_id}|${n.mapel_id}`, n])
+    );
+
+    let insertedStudents = 0;
+    let updatedStudents = 0;
+    let matchedByNisn = 0;
+    let matchedByName = 0;
+    const errors: string[] = [];
+
+    const validRows: Array<{
+      rowIdx: number;
+      kelas: string;
+      nama: string;
+      nisn: string;
+      matchedId?: string;
+      key: string;
+      scores: Record<string, unknown>;
+    }> = [];
+    const studentsToUpsert = new Map<string, {nama: string; kelas: string; nisn?: string}>();
+    const matchedSiswaIdsToUpdateNisn = new Map<string, {nisn?: string; reactivate?: boolean}>();
+
+    for (let idx = 0; idx < rows.length; idx++) {
+      const r = rows[idx];
+      const kelas = String(r?.kelas || '').trim();
+      const nama = String(r?.nama || '').trim();
+      const nisn = normalizeNisn(r?.nisn);
+      const scores = (r?.scores && typeof r.scores === 'object' ? r.scores : {}) as Record<string, unknown>;
+
+      if (!kelas && !nama && !nisn) {
+        errors.push(`Baris ${idx + 1}: Data siswa kosong.`);
+        continue;
+      }
+
+      if (kelas) {
+        const existingK = kelasMap.get(kelas);
+        if (!existingK) {
+          if (!autoCreateKelas) {
+            errors.push(`Baris ${idx + 1}: Kelas "${kelas}" belum terdaftar.`);
+            continue;
+          }
+          const createdK = await dbUpsertKelas(kelas, nextKelasOrder++);
+          kelasMap.set(kelas, createdK);
+        } else if (!existingK.aktif) {
+          const reactivated = await dbUpsertKelas(kelas, existingK.urutan);
+          kelasMap.set(kelas, reactivated);
+        }
+      }
+
+      const byNisn = nisn ? siswaByNisn.get(nisn) : undefined;
+      const key = `${kelas}|${normalizeName(nama)}`;
+      const byName = kelas && nama ? siswaByKey.get(key) : undefined;
+      const existingS = byNisn || byName;
+
+      if (!existingS) {
+        if (!kelas || !nama) {
+          errors.push(`Baris ${idx + 1}: NISN "${nisn || '-'}" belum terdaftar dan Kelas/Nama kosong.`);
+          continue;
+        }
+        const upsertKey = nisn ? `nisn:${nisn}` : key;
+        if (!studentsToUpsert.has(upsertKey)) {
+          studentsToUpsert.set(upsertKey, {nama, kelas, ...(nisn ? {nisn} : {})});
+          insertedStudents++;
+        }
+        validRows.push({rowIdx: idx, kelas, nama, nisn, key: upsertKey, scores});
+      } else {
+        if (byNisn) {
+          matchedByNisn++;
+        } else {
+          matchedByName++;
+        }
+        if (!existingS.aktif) {
+          matchedSiswaIdsToUpdateNisn.set(existingS.id, {
+            ...(matchedSiswaIdsToUpdateNisn.get(existingS.id) || {}),
+            reactivate: true,
+          });
+        }
+        if (nisn && !existingS.nisn) {
+          matchedSiswaIdsToUpdateNisn.set(existingS.id, {
+            ...(matchedSiswaIdsToUpdateNisn.get(existingS.id) || {}),
+            nisn,
+          });
+        }
+        updatedStudents++;
+        validRows.push({
+          rowIdx: idx,
+          kelas: existingS.kelas,
+          nama: existingS.nama,
+          nisn: nisn || existingS.nisn,
+          matchedId: existingS.id,
+          key,
+          scores,
+        });
+      }
+    }
+
+    if (matchedSiswaIdsToUpdateNisn.size > 0) {
+      await Promise.all(
+        Array.from(matchedSiswaIdsToUpdateNisn.entries()).map(async ([sid, patch]) => {
+          if (patch.reactivate) {
+            await dbUpdateSiswa(sid, {aktif: true});
+          }
+          if (patch.nisn) {
+            try {
+              await dbUpdateSiswaIdentitas(sid, {nisn: patch.nisn});
+            } catch {
+              // ignore if schema not migrated yet
+            }
+          }
+        })
+      );
+    }
+
+    const newlyInsertedByKey = new Map<string, string>();
     if (studentsToUpsert.size > 0) {
       const savedStudents = await dbBatchInsertSiswa(Array.from(studentsToUpsert.values()));
       for (const s of savedStudents) {
-        siswaByKey.set(`${s.kelas}|${normalizeName(s.nama)}`, s);
+        const knKey = `${s.kelas}|${normalizeName(s.nama)}`;
+        siswaByKey.set(knKey, {...s, nisn: ''});
+        newlyInsertedByKey.set(knKey, s.id);
       }
     }
 
@@ -1798,16 +2113,19 @@ export function createApiApp(): express.Express {
     >();
 
     for (const vr of validRows) {
-      const studentObj = siswaByKey.get(vr.key);
-      if (!studentObj) continue;
-      const siswaId = studentObj.id;
+      const siswaId =
+        vr.matchedId ||
+        (vr.nisn ? siswaByNisn.get(vr.nisn)?.id : undefined) ||
+        newlyInsertedByKey.get(`${vr.kelas}|${normalizeName(vr.nama)}`) ||
+        siswaByKey.get(`${vr.kelas}|${normalizeName(vr.nama)}`)?.id;
+      if (!siswaId) continue;
 
       for (const [colName, rawScore] of Object.entries(vr.scores)) {
         const mapelId = mapelByNormalizedName.get(normalizeName(colName));
         if (!mapelId) continue;
         const parsed = parseScoreValue(rawScore);
         if (!parsed.valid) {
-          errors.push(`Baris ${vr.rowIdx + 1} (${vr.nama} - ${colName}): Nilai SAS tidak valid.`);
+          errors.push(`Baris ${vr.rowIdx + 1} (${vr.nama || vr.nisn} - ${colName}): Nilai tidak valid.`);
           continue;
         }
         if (parsed.value === null) continue;
@@ -1834,6 +2152,8 @@ export function createApiApp(): express.Express {
     res.json({
       inserted_students: insertedStudents,
       updated_students: updatedStudents,
+      matched_by_nisn: matchedByNisn,
+      matched_by_name: matchedByName,
       updated_sas: nilaiPayloads.length,
       errors,
     });
@@ -2019,6 +2339,9 @@ export function createApiApp(): express.Express {
         rawHanya === '1' ||
         rawHanya === 'sas' ||
         rawHanya === 'sat' ||
+        rawHanya === 'asas' ||
+        rawHanya === 'asat' ||
+        rawHanya === 'asts' ||
         rawHanya.startsWith('hanya');
 
       const rawUrutan = String(r?.urutan ?? '').trim();
@@ -2315,6 +2638,235 @@ export function createApiApp(): express.Express {
   app.get('/api/admin/waha/logs', requireAuth, requireAdminRead, async (_req: AuthedRequest, res) => {
     const logs = await dbListWaLogs();
     res.json({logs});
+  });
+
+  // ================== FASE 3: RAPOR WALI KELAS (NON-MAPEL) ==================
+
+  app.get('/api/rapor/kelas-data', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const isAdminRead = isAdminOrPanitia(user);
+    if (!isAdminRead && !user.kelas_wali) {
+      res.status(403).json({error: 'Hanya Wali Kelas, Admin, atau Panitia yang memiliki akses data rapor.'});
+      return;
+    }
+
+    const [pengaturan, allKelas] = await Promise.all([dbGetPengaturan(), dbListKelas(true)]);
+    if (!pengaturan.menu_rapor_aktif) {
+      res.status(403).json({error: 'Menu Rapor saat ini dinonaktifkan oleh Admin.'});
+      return;
+    }
+    const accessibleKelas = isAdminRead
+      ? allKelas
+      : allKelas.filter((k) => k.nama === user.kelas_wali);
+
+    const requestedKelas = typeof req.query.kelas === 'string' ? req.query.kelas.trim() : '';
+    const targetKelas = isAdminRead
+      ? requestedKelas || accessibleKelas[0]?.nama || ''
+      : user.kelas_wali || '';
+
+    if (requestedKelas && !isAdminRead && requestedKelas !== user.kelas_wali) {
+      res.status(403).json({error: 'Anda hanya dapat mengakses data rapor kelas perwalian Anda.'});
+      return;
+    }
+
+    if (!targetKelas) {
+      res.json({
+        kelas: '',
+        accessible_kelas: accessibleKelas,
+        pengaturan,
+        students: [],
+        profil_lulusan: [],
+        program_unggulan: [],
+        ekskul: [],
+        catatan: [],
+        migration_required: false,
+      });
+      return;
+    }
+
+    const studentBundle = await dbListSiswaIdentitas(targetKelas, true);
+    const students = studentBundle.rows;
+    const raporBundle = await dbGetRaporKelasBundle(students.map((s) => s.id));
+
+    res.json({
+      kelas: targetKelas,
+      accessible_kelas: accessibleKelas,
+      pengaturan,
+      students,
+      profil_lulusan: raporBundle.profil_lulusan,
+      program_unggulan: raporBundle.program_unggulan,
+      ekskul: raporBundle.ekskul,
+      catatan: raporBundle.catatan,
+      migration_required: studentBundle.migration_required || raporBundle.migration_required,
+    });
+  });
+
+  app.put('/api/rapor/siswa/:siswaId', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    if (user.role === 'panitia') {
+      res.status(403).json({error: 'Peran Panitia bersifat hanya-baca.'});
+      return;
+    }
+    const pengaturan = await dbGetPengaturan();
+    if (!pengaturan.menu_rapor_aktif) {
+      res.status(403).json({error: 'Menu Rapor saat ini dinonaktifkan oleh Admin.'});
+      return;
+    }
+
+    const siswa = await dbFindSiswaById(req.params.siswaId);
+    if (!siswa) {
+      res.status(404).json({error: 'Siswa tidak ditemukan.'});
+      return;
+    }
+
+    if (user.role !== 'admin' && user.kelas_wali !== siswa.kelas) {
+      res.status(403).json({error: 'Anda tidak memiliki akses mengubah rapor siswa kelas ini.'});
+      return;
+    }
+
+    const rawProfil = Array.isArray(req.body?.profil_lulusan)
+      ? req.body.profil_lulusan.map((p: Record<string, unknown>) => ({
+          dimensi_kode: Number(p?.dimensi_kode),
+          predikat: String(p?.predikat ?? '').slice(0, 80),
+          deskripsi: String(p?.deskripsi ?? '').slice(0, 1000),
+        }))
+      : undefined;
+
+    let programPayload:
+      | {
+          utama: {
+            program: 'Kitab Kuning' | 'Tahfizh';
+            kelas_program: string;
+            predikat: string;
+            keterangan: string;
+          } | null;
+          kanvas: {
+            kelas_program: string;
+            predikat: string;
+            keterangan: string;
+          } | null;
+        }
+      | undefined;
+
+    if (req.body?.program_unggulan && typeof req.body.program_unggulan === 'object') {
+      const rawProg = req.body.program_unggulan as Record<string, unknown>;
+      const rawUtama = rawProg.utama as Record<string, unknown> | null | undefined;
+      const rawKanvas = rawProg.kanvas as Record<string, unknown> | null | undefined;
+
+      let utama: {
+        program: 'Kitab Kuning' | 'Tahfizh';
+        kelas_program: string;
+        predikat: string;
+        keterangan: string;
+      } | null = null;
+
+      if (rawUtama && typeof rawUtama === 'object') {
+        const progName = String(rawUtama.program || '').trim();
+        if (progName !== 'Kitab Kuning' && progName !== 'Tahfizh') {
+          res.status(400).json({error: 'Program utama hanya boleh Kitab Kuning atau Tahfizh.'});
+          return;
+        }
+        utama = {
+          program: progName,
+          kelas_program: String(rawUtama.kelas_program ?? '').slice(0, 80),
+          predikat: String(rawUtama.predikat ?? '').slice(0, 80),
+          keterangan: String(rawUtama.keterangan ?? '').slice(0, 500),
+        };
+      }
+
+      const kanvas =
+        rawKanvas && typeof rawKanvas === 'object'
+          ? {
+              kelas_program: String(rawKanvas.kelas_program ?? '').slice(0, 80),
+              predikat: String(rawKanvas.predikat ?? '').slice(0, 80),
+              keterangan: String(rawKanvas.keterangan ?? '').slice(0, 500),
+            }
+          : null;
+
+      programPayload = {utama, kanvas};
+    }
+
+    const rawEkskul = Array.isArray(req.body?.ekskul)
+      ? req.body.ekskul.slice(0, 10).map((e: Record<string, unknown>) => ({
+          nama_ekskul: String(e?.nama_ekskul ?? '').slice(0, 120),
+          predikat: String(e?.predikat ?? '').slice(0, 60),
+          keterangan: String(e?.keterangan ?? '').slice(0, 500),
+        }))
+      : undefined;
+
+    let catatanPayload:
+      | {sakit: number; izin: number; tanpa_keterangan: number; catatan_wali: string}
+      | undefined;
+
+    if (req.body?.catatan && typeof req.body.catatan === 'object') {
+      const c = req.body.catatan as Record<string, unknown>;
+      const parseDays = (v: unknown) => {
+        const n = Number(v);
+        if (!Number.isFinite(n) || n < 0) return 0;
+        return Math.min(365, Math.round(n));
+      };
+      catatanPayload = {
+        sakit: parseDays(c.sakit),
+        izin: parseDays(c.izin),
+        tanpa_keterangan: parseDays(c.tanpa_keterangan),
+        catatan_wali: String(c.catatan_wali ?? '').slice(0, 1500),
+      };
+    }
+
+    const saved = await dbSaveRaporSiswa({
+      siswaId: siswa.id,
+      userId: user.id,
+      profil_lulusan: rawProfil,
+      program_unggulan: programPayload,
+      ekskul: rawEkskul,
+      catatan: catatanPayload,
+    });
+
+    res.json({siswa_id: siswa.id, ...saved});
+  });
+
+  app.post('/api/rapor/kelas/batch-catatan', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    if (user.role === 'panitia') {
+      res.status(403).json({error: 'Peran Panitia bersifat hanya-baca.'});
+      return;
+    }
+    const pengaturan = await dbGetPengaturan();
+    if (!pengaturan.menu_rapor_aktif) {
+      res.status(403).json({error: 'Menu Rapor saat ini dinonaktifkan oleh Admin.'});
+      return;
+    }
+
+    const kelas = String(req.body?.kelas || '').trim();
+    const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+    if (!kelas || rows.length === 0) {
+      res.status(400).json({error: 'Kelas dan daftar catatan siswa wajib diisi.'});
+      return;
+    }
+    if (user.role !== 'admin' && user.kelas_wali !== kelas) {
+      res.status(403).json({error: 'Anda tidak memiliki akses menyimpan data kelas ini.'});
+      return;
+    }
+
+    const classStudents = await dbListSiswa(kelas, true);
+    const allowedIds = new Set(classStudents.map((s) => s.id));
+    const parseDays = (v: unknown) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 ? Math.min(365, Math.round(n)) : 0;
+    };
+
+    const validRows = rows
+      .filter((r: Record<string, unknown>) => allowedIds.has(String(r?.siswa_id || '')))
+      .map((r: Record<string, unknown>) => ({
+        siswa_id: String(r.siswa_id),
+        sakit: parseDays(r.sakit),
+        izin: parseDays(r.izin),
+        tanpa_keterangan: parseDays(r.tanpa_keterangan),
+        catatan_wali: String(r.catatan_wali ?? '').slice(0, 1500),
+      }));
+
+    await dbBatchSaveRaporAbsensiCatatan(validRows, user.id);
+    res.json({saved: validRows.length});
   });
 
   // Global API error fallback

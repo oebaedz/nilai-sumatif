@@ -7,6 +7,25 @@ export interface SiswaItem {
   aktif: boolean;
 }
 
+export interface SiswaIdentitas extends SiswaItem {
+  nis: string;
+  nisn: string;
+  jenis_kelamin: string;
+  tempat_lahir: string;
+  tanggal_lahir: string;
+  agama: string;
+  status_keluarga: string;
+  anak_ke: string;
+  alamat: string;
+  sekolah_asal: string;
+  diterima_kelas: string;
+  diterima_tanggal: string;
+  nama_ayah: string;
+  nama_ibu: string;
+  pekerjaan_ayah: string;
+  pekerjaan_ibu: string;
+}
+
 export interface KelasItem {
   id: string;
   nama: string;
@@ -53,11 +72,20 @@ export interface SessionUser {
 export interface PengaturanData {
   id: number;
   input_dibuka: boolean;
+  menu_rapor_aktif?: boolean;
   nama_sekolah: string;
   judul_sumatif: string;
   nama_app: string;
   logo_url: string;
   waha_function_name?: string;
+  npsn?: string;
+  alamat_sekolah?: string;
+  semester?: string;
+  tahun_ajaran?: string;
+  kota_ttd?: string;
+  tanggal_rapor?: string;
+  nama_kepsek?: string;
+  nip_kepsek?: string;
   updated_at?: string;
 }
 
@@ -238,3 +266,59 @@ export interface SystemStatus {
   pengaturan?: PengaturanData;
   error_message?: string;
 }
+
+export type RaporProgramKategori = 'utama' | 'kanvas';
+export type RaporProgramNama = 'Kitab Kuning' | 'Tahfizh' | 'KANVAS';
+
+export interface RaporProfilLulusanItem {
+  id?: string;
+  siswa_id: string;
+  dimensi_kode: number;
+  predikat: string;
+  deskripsi: string;
+  updated_at?: string;
+}
+
+export interface RaporProgramItem {
+  id?: string;
+  siswa_id: string;
+  kategori: RaporProgramKategori;
+  program: RaporProgramNama;
+  kelas_program: string;
+  predikat: string;
+  keterangan: string;
+  updated_at?: string;
+}
+
+export interface RaporEkskulItem {
+  id?: string;
+  siswa_id: string;
+  urutan: number;
+  nama_ekskul: string;
+  predikat: string;
+  keterangan: string;
+  updated_at?: string;
+}
+
+export interface RaporCatatanItem {
+  id?: string;
+  siswa_id: string;
+  sakit: number;
+  izin: number;
+  tanpa_keterangan: number;
+  catatan_wali: string;
+  updated_at?: string;
+}
+
+export interface RaporKelasResponse {
+  kelas: string;
+  accessible_kelas: KelasItem[];
+  pengaturan: PengaturanData;
+  students: SiswaIdentitas[];
+  profil_lulusan: RaporProfilLulusanItem[];
+  program_unggulan: RaporProgramItem[];
+  ekskul: RaporEkskulItem[];
+  catatan: RaporCatatanItem[];
+  migration_required: boolean;
+}
+

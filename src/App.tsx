@@ -4,6 +4,7 @@
  */
 
 import {
+  Award,
   BookOpenCheck,
   CheckSquare,
   ClipboardList,
@@ -32,13 +33,17 @@ const CompletenessView = lazy(() =>
 const AdminHubView = lazy(() =>
   import('./components/AdminHubView').then((m) => ({default: m.AdminHubView}))
 );
+const RaporWaliView = lazy(() =>
+  import('./components/RaporWaliView').then((m) => ({default: m.RaporWaliView}))
+);
 
-type MainNavTab = 'dasbor' | 'input' | 'leger' | 'kelengkapan' | 'admin';
+type MainNavTab = 'dasbor' | 'input' | 'leger' | 'kelengkapan' | 'rapor_wali' | 'admin';
 
 interface RouteState {
   tab: MainNavTab;
   inputTarget: {kelas: string; mapelId: string} | null;
   legerKelas?: string;
+  raporKelas?: string;
 }
 
 function parseRouteFromLocation(): RouteState {
@@ -62,6 +67,13 @@ function parseRouteFromLocation(): RouteState {
   }
   if (path === '/kelengkapan') {
     return {tab: 'kelengkapan', inputTarget: null};
+  }
+  if (path === '/rapor-wali') {
+    return {
+      tab: 'rapor_wali',
+      inputTarget: null,
+      raporKelas: params.get('kelas') || undefined,
+    };
   }
   if (path === '/admin') {
     return {tab: 'admin', inputTarget: null};
@@ -87,6 +99,13 @@ function buildUrlFromRoute(route: RouteState): string {
     }
     return '/leger';
   }
+  if (route.tab === 'rapor_wali') {
+    if (route.raporKelas) {
+      const q = new URLSearchParams({kelas: route.raporKelas});
+      return `/rapor-wali?${q.toString()}`;
+    }
+    return '/rapor-wali';
+  }
   return `/${route.tab}`;
 }
 
@@ -100,8 +119,223 @@ function LazyViewFallback() {
   );
 }
 
+const BRANDING_STORAGE_KEY = 'ns_branding_v1';
+const SESSION_HINT_STORAGE_KEY = 'ns_session_hint_v1';
+
+function readCachedBranding(): PengaturanData | null {
+  try {
+    const raw = window.localStorage.getItem(BRANDING_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as PengaturanData) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedBranding(branding: PengaturanData): void {
+  try {
+    window.localStorage.setItem(BRANDING_STORAGE_KEY, JSON.stringify(branding));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function readSessionHint(): boolean {
+  try {
+    return window.localStorage.getItem(SESSION_HINT_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeSessionHint(loggedIn: boolean): void {
+  try {
+    if (loggedIn) {
+      window.localStorage.setItem(SESSION_HINT_STORAGE_KEY, '1');
+    } else {
+      window.localStorage.removeItem(SESSION_HINT_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function applyDocumentBranding(branding: PengaturanData): void {
+  const appTitle = branding.nama_app || 'Nilai Sumatif';
+  const schoolTitle = branding.nama_sekolah || 'SMP Darul Lughah Wal Karomah';
+  document.title = `${appTitle} — ${schoolTitle}`;
+
+  const appleTitle = document.querySelector<HTMLMetaElement>(
+    "meta[name='apple-mobile-web-app-title']"
+  );
+  if (appleTitle) {
+    appleTitle.content = appTitle;
+  }
+
+  const iconHref = branding.logo_url || '/icon.svg';
+  const isSvg =
+    iconHref === '/icon.svg' ||
+    /\.svg(\?.*)?$/i.test(iconHref) ||
+    /^data:image\/svg\+xml/i.test(iconHref);
+
+  const upsertIconLink = (rel: string, href: string, includeSvgType: boolean) => {
+    let link = document.querySelector<HTMLLinkElement>(`link[rel='${rel}']`);
+    if (!link) {
+      link = document.createElement('link');
+      link.rel = rel;
+      document.head.appendChild(link);
+    }
+    if (includeSvgType) {
+      link.type = 'image/svg+xml';
+    } else {
+      link.removeAttribute('type');
+    }
+    link.href = href;
+  };
+
+  upsertIconLink('icon', iconHref, isSvg);
+  upsertIconLink('shortcut icon', iconHref, isSvg);
+  upsertIconLink('apple-touch-icon', branding.logo_url || '/apple-touch-icon.png', false);
+}
+
+function BootShellSkeleton({
+  branding,
+  expectLoggedIn,
+}: {
+  branding: PengaturanData | null;
+  expectLoggedIn: boolean;
+}) {
+  const appName = branding?.nama_app || 'Nilai Sumatif';
+  const schoolName = branding?.nama_sekolah || 'SMP Darul Lughah Wal Karomah';
+
+  if (expectLoggedIn) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row">
+        <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 bg-white border-r border-slate-200 min-h-screen">
+          <div className="h-16 px-5 border-b border-slate-200 flex items-center gap-2.5">
+            {branding?.logo_url ? (
+              <img
+                src={branding.logo_url}
+                alt={appName}
+                className="w-8 h-8 rounded-lg object-contain shrink-0"
+              />
+            ) : (
+              <BookOpenCheck className="w-5 h-5 text-teal-700 shrink-0" />
+            )}
+            <div className="min-w-0 leading-tight">
+              <div className="font-display font-bold text-base text-slate-900 truncate">
+                {appName}
+              </div>
+              <div className="text-[11px] text-slate-500 truncate">{schoolName}</div>
+            </div>
+          </div>
+          <div className="p-4 space-y-2">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="h-11 rounded-xl bg-slate-100 animate-pulse" />
+            ))}
+          </div>
+        </aside>
+
+        <div className="flex-1 flex flex-col min-w-0">
+          <header className="bg-white border-b border-slate-200 h-14 lg:h-16 px-3 sm:px-6 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0 lg:hidden">
+              {branding?.logo_url ? (
+                <img
+                  src={branding.logo_url}
+                  alt={appName}
+                  className="w-6 h-6 rounded-md object-contain shrink-0"
+                />
+              ) : (
+                <BookOpenCheck className="w-4 h-4 text-teal-700 shrink-0" />
+              )}
+              <div className="min-w-0 leading-tight">
+                <div className="font-display font-bold text-xs sm:text-sm text-slate-900 truncate">
+                  {appName}
+                </div>
+                <div className="text-[10px] text-slate-500 truncate">{schoolName}</div>
+              </div>
+            </div>
+            <div className="hidden lg:block h-4 w-48 rounded-md bg-slate-100 animate-pulse" />
+            <div className="h-7 w-24 rounded-lg bg-slate-100 animate-pulse" />
+          </header>
+
+          <main className="flex-1 w-full max-w-7xl mx-auto p-3 sm:p-6 lg:p-8 space-y-4">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="h-24 rounded-2xl bg-white border border-slate-200 p-4">
+                  <div className="h-3 w-20 rounded bg-slate-100 animate-pulse" />
+                  <div className="mt-3 h-7 w-14 rounded bg-slate-100 animate-pulse" />
+                </div>
+              ))}
+            </div>
+            <div className="h-56 rounded-2xl bg-white border border-slate-200 animate-pulse" />
+          </main>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex flex-col justify-between">
+      <header className="w-full border-b border-slate-200 bg-white">
+        <div className="max-w-5xl mx-auto px-3.5 sm:px-6 h-14 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {branding?.logo_url ? (
+              <img
+                src={branding.logo_url}
+                alt={appName}
+                className="w-7 h-7 rounded-md object-contain shrink-0"
+              />
+            ) : (
+              <BookOpenCheck className="w-5 h-5 text-teal-700 shrink-0" />
+            )}
+            <div className="min-w-0 leading-tight">
+              <div className="font-display font-bold text-sm sm:text-base text-slate-900 truncate">
+                {appName}
+              </div>
+              <div className="text-[10px] sm:text-[11px] text-slate-500 truncate">
+                {schoolName}
+              </div>
+            </div>
+          </div>
+          <div className="h-8 w-20 rounded-lg bg-slate-100 animate-pulse" />
+        </div>
+      </header>
+
+      <main className="flex-1 flex items-center justify-center p-3 sm:p-8">
+        <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
+          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-3">
+            <div className="h-3.5 w-32 rounded bg-slate-100 animate-pulse" />
+            <div className="h-7 w-52 rounded-lg bg-slate-100 animate-pulse" />
+            <div className="h-11 rounded-xl bg-slate-100 animate-pulse" />
+            <div className="h-44 rounded-xl bg-slate-100 animate-pulse" />
+          </div>
+          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4">
+            <div className="h-6 w-36 rounded bg-slate-100 animate-pulse" />
+            <div className="flex justify-center gap-3">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="w-11 h-12 rounded-xl bg-slate-100 animate-pulse" />
+              ))}
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {Array.from({length: 12}).map((_, i) => (
+                <div key={i} className="h-12 rounded-xl bg-slate-100 animate-pulse" />
+              ))}
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
+
 export default function App() {
   const toast = useToast();
+  const [cachedBranding, setCachedBranding] = useState<PengaturanData | null>(() =>
+    readCachedBranding()
+  );
+  const [expectLoggedIn] = useState<boolean>(() => readSessionHint());
   const [systemStatus, setSystemStatus] = useState<(SystemStatus & {schema_sql?: string}) | null>(
     null
   );
@@ -132,62 +366,68 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Guard restricted routes when user role doesn't allow them
+  // Guard restricted routes when user role or feature switch doesn't allow them
   useEffect(() => {
     if (!user) return;
     const isAdminOrPanitia = user.role === 'admin' || user.role === 'panitia';
     const canSeeKelengkapan = isAdminOrPanitia || Boolean(user.kelas_wali);
+    const raporMenuAktif = Boolean(pengaturan?.menu_rapor_aktif);
     if (route.tab === 'admin' && !isAdminOrPanitia) {
       navigate({tab: 'dasbor', inputTarget: null}, true);
     } else if (route.tab === 'kelengkapan' && !canSeeKelengkapan) {
       navigate({tab: 'dasbor', inputTarget: null}, true);
+    } else if (route.tab === 'rapor_wali' && (!canSeeKelengkapan || !raporMenuAktif)) {
+      navigate({tab: 'dasbor', inputTarget: null}, true);
     }
-  }, [user, route.tab, navigate]);
+  }, [user, pengaturan?.menu_rapor_aktif, route.tab, navigate]);
 
-  const activeBranding = pengaturan || systemStatus?.pengaturan;
+  const activeBranding = pengaturan || systemStatus?.pengaturan || cachedBranding;
 
-  // Sync browser tab title & favicon with Sekolah/App branding
+  // Sync browser tab title & favicon with Sekolah/App branding and persist for instant reloads
   useEffect(() => {
     if (!activeBranding) return;
-    const appTitle = activeBranding.nama_app || 'Nilai Sumatif';
-    const schoolTitle = activeBranding.nama_sekolah || 'SMP Darul Lughah Wal Karomah';
-    document.title = `${appTitle} — ${schoolTitle}`;
-
-    const iconHref = activeBranding.logo_url || '/icon.svg';
-    let link = document.querySelector<HTMLLinkElement>("link[rel='icon']");
-    if (!link) {
-      link = document.createElement('link');
-      link.rel = 'icon';
-      document.head.appendChild(link);
-    }
-    link.href = iconHref;
+    applyDocumentBranding(activeBranding);
+    writeCachedBranding(activeBranding);
   }, [activeBranding]);
 
   const checkSystem = useCallback(async () => {
     setCheckingSystem(true);
     try {
-      const res = await apiFetch<SystemStatus & {schema_sql?: string}>('/api/system/status');
-      setSystemStatus(res);
+      const [statusResult, meResult] = await Promise.allSettled([
+        apiFetch<SystemStatus & {schema_sql?: string}>('/api/system/status'),
+        apiFetch<{user: SessionUser; pengaturan: PengaturanData}>('/api/me'),
+      ]);
 
-      if (res.supabase_configured && res.schema_ready && res.has_admin) {
-        try {
-          const meRes = await apiFetch<{user: SessionUser; pengaturan: PengaturanData}>('/api/me');
-          if (meRes.user) {
-            setUser(meRes.user);
-            setPengaturan(meRes.pengaturan);
-          }
-        } catch {
-          // No active cookie session — show login screen
+      if (statusResult.status === 'fulfilled') {
+        const res = statusResult.value;
+        setSystemStatus(res);
+        if (res.pengaturan) {
+          setCachedBranding(res.pengaturan);
         }
+
+        if (
+          res.supabase_configured &&
+          res.schema_ready &&
+          res.has_admin &&
+          meResult.status === 'fulfilled' &&
+          meResult.value?.user
+        ) {
+          setUser(meResult.value.user);
+          setPengaturan(meResult.value.pengaturan);
+          setCachedBranding(meResult.value.pengaturan);
+          writeSessionHint(true);
+        } else {
+          writeSessionHint(false);
+        }
+      } else {
+        setSystemStatus({
+          supabase_configured: false,
+          schema_ready: false,
+          has_admin: false,
+          waha_function_name: 'waha',
+          error_message: 'Gagal memeriksa status server.',
+        });
       }
-    } catch {
-      setSystemStatus({
-        supabase_configured: false,
-        schema_ready: false,
-        has_admin: false,
-        waha_function_name: 'waha',
-        error_message: 'Gagal memeriksa status server.',
-      });
     } finally {
       setCheckingSystem(false);
     }
@@ -206,6 +446,9 @@ export default function App() {
     setAuthToken(token);
     setUser(loggedUser);
     setPengaturan(nextPengaturan);
+    setCachedBranding(nextPengaturan);
+    writeCachedBranding(nextPengaturan);
+    writeSessionHint(true);
     navigate({tab: 'dasbor', inputTarget: null}, true);
     setSystemStatus((prev) => (prev ? {...prev, has_admin: true} : prev));
   };
@@ -219,17 +462,14 @@ export default function App() {
     clearApiCache();
     setAuthToken(null);
     setUser(null);
+    writeSessionHint(false);
     navigate({tab: 'dasbor', inputTarget: null}, true);
     toast.info('Anda telah keluar dari aplikasi.');
   };
 
   if (checkingSystem || !systemStatus) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="text-xs sm:text-sm font-medium text-slate-600">
-          Memuat aplikasi...
-        </div>
-      </div>
+      <BootShellSkeleton branding={cachedBranding} expectLoggedIn={expectLoggedIn} />
     );
   }
 
@@ -260,6 +500,7 @@ export default function App() {
 
   const isAdminOrPanitia = user.role === 'admin' || user.role === 'panitia';
   const canSeeKelengkapan = isAdminOrPanitia || Boolean(user.kelas_wali);
+  const isRaporMenuAktif = Boolean(pengaturan.menu_rapor_aktif);
   const navItems: Array<{id: MainNavTab; label: string; mobileLabel: string; icon: typeof LayoutDashboard}> = [
     {id: 'dasbor', label: 'Dasbor', mobileLabel: 'Dasbor', icon: LayoutDashboard},
     {id: 'input', label: 'Input Nilai', mobileLabel: 'Input', icon: ClipboardList},
@@ -272,6 +513,16 @@ export default function App() {
             mobileLabel: 'Cek Nilai',
             icon: CheckSquare,
           },
+          ...(isRaporMenuAktif
+            ? [
+                {
+                  id: 'rapor_wali' as const,
+                  label: 'Data Rapor',
+                  mobileLabel: 'Rapor',
+                  icon: Award,
+                },
+              ]
+            : []),
         ]
       : []),
     ...(isAdminOrPanitia
@@ -284,6 +535,7 @@ export default function App() {
   const activeTab = route.tab;
   const selectedInputTarget = route.inputTarget;
   const legerInitialKelas = route.legerKelas;
+  const raporInitialKelas = route.raporKelas;
 
   const formatUserRole = (role: SessionUser['role'], kelasWali: string | null) => {
     const base = role === 'admin' ? 'Admin' : role === 'panitia' ? 'Panitia' : 'Guru';
@@ -291,11 +543,13 @@ export default function App() {
   };
 
   const navGridColsClass =
-    navItems.length === 5
-      ? 'grid-cols-5'
-      : navItems.length === 4
-        ? 'grid-cols-4'
-        : 'grid-cols-3';
+    navItems.length === 6
+      ? 'grid-cols-6'
+      : navItems.length === 5
+        ? 'grid-cols-5'
+        : navItems.length === 4
+          ? 'grid-cols-4'
+          : 'grid-cols-3';
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row">
@@ -474,6 +728,12 @@ export default function App() {
                   navigate({tab: 'leger', inputTarget: null, legerKelas: kelas})
                 }
               />
+            </Suspense>
+          )}
+
+          {activeTab === 'rapor_wali' && canSeeKelengkapan && isRaporMenuAktif && (
+            <Suspense fallback={<LazyViewFallback />}>
+              <RaporWaliView key={user.id} user={user} initialKelas={raporInitialKelas} />
             </Suspense>
           )}
 

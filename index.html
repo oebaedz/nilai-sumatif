@@ -21,7 +21,32 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="NilaiSumatif" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="icon" href="/icon.svg" />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('ns_branding_v1');
+          if (!raw) return;
+          var b = JSON.parse(raw);
+          if (b && (b.nama_app || b.nama_sekolah)) {
+            var app = b.nama_app || 'Nilai Sumatif';
+            var school = b.nama_sekolah || 'SMP Darul Lughah Wal Karomah';
+            document.title = app + ' — ' + school;
+            var appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+            if (appleTitle) appleTitle.setAttribute('content', app);
+          }
+          if (b && b.logo_url) {
+            var icon = document.querySelector("link[rel='icon']");
+            if (icon) {
+              icon.removeAttribute('type');
+              icon.setAttribute('href', b.logo_url);
+            }
+            var touch = document.querySelector("link[rel='apple-touch-icon']");
+            if (touch) touch.setAttribute('href', b.logo_url);
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

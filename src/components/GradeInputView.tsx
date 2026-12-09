@@ -631,7 +631,7 @@ export function GradeInputView({kelas, mapelId, onBack}: Props) {
                     canEditSas && (
                       <div>
                         <label className="block text-[10px] font-medium text-slate-600 mb-1 leading-tight whitespace-nowrap truncate">
-                          {examCode} · Penilaian Sumatif (Admin)
+                          {examCode} · Asesmen Sumatif (Admin)
                         </label>
                         <input
                           type="text"

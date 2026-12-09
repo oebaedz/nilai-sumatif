@@ -1,7 +1,10 @@
 import {
+  Award,
   BookOpenCheck,
   Building2,
   Check,
+  EyeOff,
+  FileText,
   ImagePlus,
   KeyRound,
   Lock,
@@ -18,6 +21,7 @@ import {
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent} from 'react';
 import {apiFetch, apiFetchCached, getApiCache} from '../lib/api';
+import {formatTanggalIndo, toDateInputValue} from '../lib/dateFormat';
 import {getExamShortCode} from '../lib/examLabel';
 import type {
   GuruMapelMapping,
@@ -25,7 +29,7 @@ import type {
   MapelItem,
   PengaturanData,
   ProfilePublic,
-  SiswaItem,
+  SiswaIdentitas,
   UserRole,
 } from '../types';
 import {AdminImportPanel} from './AdminImportPanel';
@@ -39,7 +43,7 @@ interface Props {
   onPengaturanChanged: (next: PengaturanData) => void;
 }
 
-type AdminSubTab = 'impor' | 'siswa' | 'kelas_mapel' | 'akun' | 'pemetaan' | 'waha' | 'profil';
+type AdminSubTab = 'siswa' | 'kelas_mapel' | 'akun' | 'pemetaan' | 'waha' | 'profil';
 
 async function resizeImageToPngDataUrl(file: File, maxDim = 192): Promise<string> {
   const objectUrl = URL.createObjectURL(file);
@@ -72,7 +76,11 @@ export function AdminHubView({
   onPengaturanChanged,
 }: Props) {
   const toast = useToast();
-  const [tab, setTab] = useState<AdminSubTab>(readOnly ? 'siswa' : 'impor');
+  const [tab, setTab] = useState<AdminSubTab>('siswa');
+  const [siswaMode, setSiswaMode] = useState<'manual' | 'impor_nilai' | 'impor_identitas'>('manual');
+  const [kelasMapelMode, setKelasMapelMode] = useState<'manual' | 'impor'>('manual');
+  const [akunMode, setAkunMode] = useState<'manual' | 'impor'>('manual');
+  const [pemetaanMode, setPemetaanMode] = useState<'manual' | 'impor'>('manual');
   const [kelasList, setKelasList] = useState<KelasItem[]>(
     () => getApiCache<{kelas: KelasItem[]}>('/api/admin/kelas')?.kelas ?? []
   );
@@ -85,16 +93,30 @@ export function AdminHubView({
   const [mappings, setMappings] = useState<GuruMapelMapping[]>(
     () => getApiCache<{mappings: GuruMapelMapping[]}>('/api/admin/mappings')?.mappings ?? []
   );
-  const [siswaList, setSiswaList] = useState<SiswaItem[]>(
+  const [siswaList, setSiswaList] = useState<SiswaIdentitas[]>(
     () =>
-      getApiCache<{siswa: SiswaItem[]}>('/api/admin/siswa?include_inactive=true')?.siswa ?? []
+      getApiCache<{siswa: SiswaIdentitas[]}>('/api/admin/siswa-identitas?include_inactive=true')
+        ?.siswa ?? []
   );
+  const [identitasMigrationRequired, setIdentitasMigrationRequired] = useState(false);
 
-  // School & App Branding Profile state
+  // School, App Branding & Rapor A4 Settings state
   const [namaApp, setNamaApp] = useState(pengaturan.nama_app || 'Nilai Sumatif');
   const [namaSekolah, setNamaSekolah] = useState(pengaturan.nama_sekolah);
   const [judulSumatif, setJudulSumatif] = useState(pengaturan.judul_sumatif);
   const [logoUrl, setLogoUrl] = useState(pengaturan.logo_url || '');
+  const [npsn, setNpsn] = useState(pengaturan.npsn || '');
+  const [alamatSekolah, setAlamatSekolah] = useState(pengaturan.alamat_sekolah || '');
+  const [semester, setSemester] = useState(pengaturan.semester || 'Ganjil');
+  const [tahunAjaran, setTahunAjaran] = useState(pengaturan.tahun_ajaran || '2026/2027');
+  const [kotaTtd, setKotaTtd] = useState(pengaturan.kota_ttd || 'Kraksaan');
+  const [tanggalRapor, setTanggalRapor] = useState(
+    pengaturan.tanggal_rapor || '26 Desember 2026'
+  );
+  const [namaKepsek, setNamaKepsek] = useState(
+    pengaturan.nama_kepsek || 'SUCI MULYANA, S.Pd., M.M.'
+  );
+  const [nipKepsek, setNipKepsek] = useState(pengaturan.nip_kepsek || '');
   const [savingProfil, setSavingProfil] = useState(false);
 
   // Siswa Tab state
@@ -102,11 +124,32 @@ export function AdminHubView({
   const [siswaSearch, setSiswaSearch] = useState('');
   const [showArchivedSiswa, setShowArchivedSiswa] = useState(false);
   const [newSiswaNama, setNewSiswaNama] = useState('');
+  const [newSiswaNisn, setNewSiswaNisn] = useState('');
   const [newSiswaKelas, setNewSiswaKelas] = useState('');
   const [editingSiswaId, setEditingSiswaId] = useState<string | null>(null);
   const [editSiswaNama, setEditSiswaNama] = useState('');
   const [editSiswaKelas, setEditSiswaKelas] = useState('');
   const [confirmDeleteSiswaId, setConfirmDeleteSiswaId] = useState<string | null>(null);
+  const [identitasModalSiswa, setIdentitasModalSiswa] = useState<SiswaIdentitas | null>(null);
+  const [identitasForm, setIdentitasForm] = useState({
+    nis: '',
+    nisn: '',
+    jenis_kelamin: '',
+    tempat_lahir: '',
+    tanggal_lahir: '',
+    agama: 'Islam',
+    status_keluarga: '',
+    anak_ke: '',
+    alamat: '',
+    sekolah_asal: '',
+    diterima_kelas: '',
+    diterima_tanggal: '',
+    nama_ayah: '',
+    nama_ibu: '',
+    pekerjaan_ayah: '',
+    pekerjaan_ibu: '',
+  });
+  const [savingIdentitas, setSavingIdentitas] = useState(false);
 
   // Dynamic Kelas Form & Edit
   const [newKelasNama, setNewKelasNama] = useState('');
@@ -163,6 +206,14 @@ export function AdminHubView({
     setNamaSekolah(pengaturan.nama_sekolah);
     setJudulSumatif(pengaturan.judul_sumatif);
     setLogoUrl(pengaturan.logo_url || '');
+    setNpsn(pengaturan.npsn || '');
+    setAlamatSekolah(pengaturan.alamat_sekolah || '');
+    setSemester(pengaturan.semester || 'Ganjil');
+    setTahunAjaran(pengaturan.tahun_ajaran || '2026/2027');
+    setKotaTtd(pengaturan.kota_ttd || 'Kraksaan');
+    setTanggalRapor(pengaturan.tanggal_rapor || '26 Desember 2026');
+    setNamaKepsek(pengaturan.nama_kepsek || 'SUCI MULYANA, S.Pd., M.M.');
+    setNipKepsek(pengaturan.nip_kepsek || '');
   }, [pengaturan]);
 
   const loadAll = useCallback(
@@ -185,16 +236,23 @@ export function AdminHubView({
             force,
             onRevalidated: (fresh) => setMappings(fresh.mappings),
           }),
-          apiFetchCached<{siswa: SiswaItem[]}>('/api/admin/siswa?include_inactive=true', {
-            force,
-            onRevalidated: (fresh) => setSiswaList(fresh.siswa),
-          }),
+          apiFetchCached<{siswa: SiswaIdentitas[]; migration_required?: boolean}>(
+            '/api/admin/siswa-identitas?include_inactive=true',
+            {
+              force,
+              onRevalidated: (fresh) => {
+                setSiswaList(fresh.siswa);
+                setIdentitasMigrationRequired(Boolean(fresh.migration_required));
+              },
+            }
+          ),
         ]);
         setKelasList(kRes.kelas);
         setMapelList(mRes.mapel);
         setProfiles(pRes.profiles);
         setMappings(mapRes.mappings);
         setSiswaList(sRes.siswa);
+        setIdentitasMigrationRequired(Boolean(sRes.migration_required));
         const firstActiveKelas = kRes.kelas.find((k) => k.aktif);
         const firstActiveMapel =
           mRes.mapel.find((m) => m.aktif && !m.hanya_sas) || mRes.mapel.find((m) => m.aktif);
@@ -241,7 +299,7 @@ export function AdminHubView({
     return siswaList.filter((s) => {
       if (!showArchivedSiswa && !s.aktif) return false;
       if (siswaFilterKelas && s.kelas !== siswaFilterKelas) return false;
-      if (q && !s.nama.toLowerCase().includes(q)) return false;
+      if (q && !s.nama.toLowerCase().includes(q) && !s.nisn.toLowerCase().includes(q)) return false;
       return true;
     });
   }, [siswaList, showArchivedSiswa, siswaFilterKelas, siswaSearch]);
@@ -280,6 +338,25 @@ export function AdminHubView({
     }
   };
 
+  const handleToggleMenuRapor = async () => {
+    if (readOnly) return;
+    const nextValue = !Boolean(pengaturan.menu_rapor_aktif);
+    try {
+      const res = await apiFetch<{pengaturan: PengaturanData}>('/api/admin/pengaturan', {
+        method: 'PATCH',
+        body: JSON.stringify({menu_rapor_aktif: nextValue}),
+      });
+      onPengaturanChanged(res.pengaturan);
+      toast.success(
+        res.pengaturan.menu_rapor_aktif
+          ? 'Menu Data Rapor sekarang DIAKTIFKAN.'
+          : 'Menu Data Rapor sekarang DINONAKTIFKAN (fokus input nilai).'
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Gagal mengubah status menu rapor.');
+    }
+  };
+
   const handleUploadLogo = async (e: ChangeEvent<HTMLInputElement>) => {
     if (readOnly) return;
     const file = e.target.files?.[0];
@@ -314,14 +391,63 @@ export function AdminHubView({
           nama_sekolah: namaSekolah.trim(),
           judul_sumatif: judulSumatif.trim(),
           logo_url: logoUrl.trim(),
+          npsn: npsn.trim(),
+          alamat_sekolah: alamatSekolah.trim(),
+          semester: semester.trim(),
+          tahun_ajaran: tahunAjaran.trim(),
+          kota_ttd: kotaTtd.trim(),
+          tanggal_rapor: tanggalRapor.trim(),
+          nama_kepsek: namaKepsek.trim(),
+          nip_kepsek: nipKepsek.trim(),
         }),
       });
       onPengaturanChanged(res.pengaturan);
-      toast.success('Profil sekolah, nama aplikasi, dan logo tab berhasil disimpan.');
+      toast.success('Profil sekolah & pengaturan rapor berhasil disimpan.');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Gagal menyimpan profil sekolah.');
     } finally {
       setSavingProfil(false);
+    }
+  };
+
+  const openIdentitasModal = (s: SiswaIdentitas) => {
+    setIdentitasModalSiswa(s);
+    setIdentitasForm({
+      nis: s.nis || '',
+      nisn: s.nisn || '',
+      jenis_kelamin: s.jenis_kelamin || '',
+      tempat_lahir: s.tempat_lahir || '',
+      tanggal_lahir: s.tanggal_lahir || '',
+      agama: s.agama || 'Islam',
+      status_keluarga: s.status_keluarga || '',
+      anak_ke: s.anak_ke || '',
+      alamat: s.alamat || '',
+      sekolah_asal: s.sekolah_asal || '',
+      diterima_kelas: s.diterima_kelas || '',
+      diterima_tanggal: s.diterima_tanggal || '',
+      nama_ayah: s.nama_ayah || '',
+      nama_ibu: s.nama_ibu || '',
+      pekerjaan_ayah: s.pekerjaan_ayah || '',
+      pekerjaan_ibu: s.pekerjaan_ibu || '',
+    });
+  };
+
+  const handleSaveIdentitasSiswa = async (e: FormEvent) => {
+    e.preventDefault();
+    if (readOnly || !identitasModalSiswa) return;
+    setSavingIdentitas(true);
+    try {
+      await apiFetch(`/api/admin/siswa/${identitasModalSiswa.id}/identitas`, {
+        method: 'PATCH',
+        body: JSON.stringify(identitasForm),
+      });
+      setIdentitasModalSiswa(null);
+      await loadAll();
+      toast.success(`Identitas rapor ${identitasModalSiswa.nama} berhasil disimpan.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Gagal menyimpan identitas siswa.');
+    } finally {
+      setSavingIdentitas(false);
     }
   };
 
@@ -332,9 +458,14 @@ export function AdminHubView({
     try {
       await apiFetch('/api/admin/siswa', {
         method: 'POST',
-        body: JSON.stringify({nama: newSiswaNama.trim(), kelas: newSiswaKelas.trim()}),
+        body: JSON.stringify({
+          nama: newSiswaNama.trim(),
+          kelas: newSiswaKelas.trim(),
+          nisn: newSiswaNisn.trim() || undefined,
+        }),
       });
       setNewSiswaNama('');
+      setNewSiswaNisn('');
       await loadAll();
       toast.success('Siswa baru berhasil ditambahkan.');
     } catch (err) {
@@ -717,8 +848,8 @@ export function AdminHubView({
 
   return (
     <div className="space-y-4 sm:space-y-5">
-      {/* Control Banner: Buka/Tutup Input */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      {/* Control Banner: Buka/Tutup Input & Saklar Menu Rapor */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
           <div className="text-[11px] sm:text-xs font-medium text-teal-700">
             {readOnly ? 'Mode Panitia (Hanya Baca)' : 'Panel Pengelola Kurikulum'}
@@ -726,35 +857,67 @@ export function AdminHubView({
           <h1 className="mt-0.5 font-display text-base sm:text-2xl font-bold text-slate-900">
             Administrasi {pengaturan.nama_app || 'Nilai Sumatif'}
           </h1>
-          <p className="mt-1 text-[11px] sm:text-xs text-slate-600">
-            {pengaturan.input_dibuka
-              ? 'Status saat ini: Input Guru DIBUKA. Guru mengisi RT & RPH mapelnya.'
-              : 'Status saat ini: Input Guru DITUTUP. Wali kelas dapat memperbaiki semua mapel kelasnya.'}
+          <p className="mt-1 text-[11px] sm:text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span>
+              {pengaturan.input_dibuka
+                ? 'Input Guru: DIBUKA (guru isi RT & RPH)'
+                : 'Input Guru: DITUTUP (mode wali kelas)'}
+            </span>
+            <span aria-hidden="true" className="text-slate-300">·</span>
+            <span>
+              {pengaturan.menu_rapor_aktif
+                ? 'Menu Rapor: AKTIF'
+                : 'Menu Rapor: NONAKTIF (fokus input nilai)'}
+            </span>
           </p>
         </div>
 
         {!readOnly && (
-          <button
-            type="button"
-            onClick={handleToggleInput}
-            className={`inline-flex items-center justify-center gap-2 min-h-[42px] sm:min-h-[46px] px-4 sm:px-5 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              pengaturan.input_dibuka
-                ? 'bg-amber-600 text-white hover:bg-amber-700'
-                : 'bg-teal-700 text-white hover:bg-teal-800'
-            }`}
-          >
-            {pengaturan.input_dibuka ? (
-              <>
-                <Lock className="w-4 h-4" />
-                <span>Tutup Input Nilai</span>
-              </>
-            ) : (
-              <>
-                <LockOpen className="w-4 h-4" />
-                <span>Buka Input Nilai</span>
-              </>
-            )}
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleMenuRapor}
+              className={`inline-flex items-center justify-center gap-2 min-h-[42px] sm:min-h-[46px] px-4 rounded-xl text-xs sm:text-sm font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                pengaturan.menu_rapor_aktif
+                  ? 'border-teal-700 bg-teal-50 text-teal-900 hover:bg-teal-100'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {pengaturan.menu_rapor_aktif ? (
+                <>
+                  <EyeOff className="w-4 h-4" />
+                  <span>Nonaktifkan Menu Rapor</span>
+                </>
+              ) : (
+                <>
+                  <Award className="w-4 h-4 text-teal-700" />
+                  <span>Aktifkan Menu Rapor</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleInput}
+              className={`inline-flex items-center justify-center gap-2 min-h-[42px] sm:min-h-[46px] px-4 sm:px-5 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                pengaturan.input_dibuka
+                  ? 'bg-amber-600 text-white hover:bg-amber-700'
+                  : 'bg-teal-700 text-white hover:bg-teal-800'
+              }`}
+            >
+              {pengaturan.input_dibuka ? (
+                <>
+                  <Lock className="w-4 h-4" />
+                  <span>Tutup Input Nilai</span>
+                </>
+              ) : (
+                <>
+                  <LockOpen className="w-4 h-4" />
+                  <span>Buka Input Nilai</span>
+                </>
+              )}
+            </button>
+          </div>
         )}
       </div>
 
@@ -768,7 +931,6 @@ export function AdminHubView({
       <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
         {(
           [
-            {id: 'impor', label: 'Impor TSV'},
             {id: 'siswa', label: `Data Siswa (${activeSiswaCount})`},
             {id: 'kelas_mapel', label: 'Kelas & Mapel'},
             {id: 'akun', label: 'Akun Guru'},
@@ -792,63 +954,111 @@ export function AdminHubView({
         ))}
       </div>
 
-      {tab === 'impor' && (
-        <AdminImportPanel
-          pengaturan={pengaturan}
-          readOnly={readOnly}
-          onImported={() => void loadAll()}
-        />
-      )}
-
       {tab === 'siswa' && (
         <div className="space-y-4">
           {!readOnly && (
-            <form
-              onSubmit={handleAddSiswa}
-              className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-2.5"
-            >
-              <input
-                type="text"
-                required
-                value={newSiswaNama}
-                onChange={(e) => setNewSiswaNama(e.target.value)}
-                placeholder="Nama lengkap siswa baru..."
-                className="flex-1 min-h-[40px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm"
-              />
-              <select
-                required
-                value={newSiswaKelas}
-                onChange={(e) => setNewSiswaKelas(e.target.value)}
-                className="min-h-[40px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white"
-              >
-                {activeKelasList.map((k) => (
-                  <option key={k.id} value={k.nama}>
-                    Kelas {k.nama}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="submit"
-                className="min-h-[40px] px-4 rounded-xl bg-teal-700 text-white text-xs sm:text-sm font-semibold hover:bg-teal-800 inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Tambah Siswa</span>
-              </button>
-            </form>
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl">
+              {(
+                [
+                  {id: 'manual', label: 'Input Manual'},
+                  {id: 'impor_nilai', label: `Impor Siswa & ${examCode}`},
+                  {id: 'impor_identitas', label: 'Impor Identitas Rapor'},
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setSiswaMode(m.id)}
+                  className={`min-h-[34px] px-3 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    siswaMode === m.id
+                      ? 'bg-teal-700 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
           )}
 
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="p-3.5 sm:p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="relative flex-1 max-w-sm">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="search"
-                  value={siswaSearch}
-                  onChange={(e) => setSiswaSearch(e.target.value)}
-                  placeholder="Cari nama siswa..."
-                  className="w-full min-h-[38px] pl-9 pr-3 rounded-xl border border-slate-300 text-xs sm:text-sm"
-                />
-              </div>
+          {!readOnly && siswaMode === 'impor_nilai' ? (
+            <AdminImportPanel
+              pengaturan={pengaturan}
+              readOnly={readOnly}
+              fixedKind="siswa_sas"
+              existingSiswa={siswaList}
+              onImported={() => void loadAll()}
+            />
+          ) : !readOnly && siswaMode === 'impor_identitas' ? (
+            <AdminImportPanel
+              pengaturan={pengaturan}
+              readOnly={readOnly}
+              fixedKind="identitas_siswa"
+              existingSiswa={siswaList}
+              onImported={() => void loadAll()}
+            />
+          ) : (
+            <>
+              {!readOnly && (
+                <form
+                  onSubmit={handleAddSiswa}
+                  className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-2.5"
+                >
+                  <input
+                    type="text"
+                    required
+                    value={newSiswaNama}
+                    onChange={(e) => setNewSiswaNama(e.target.value)}
+                    placeholder="Nama lengkap siswa baru..."
+                    className="flex-1 min-h-[40px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm"
+                  />
+                  <input
+                    type="text"
+                    value={newSiswaNisn}
+                    onChange={(e) => setNewSiswaNisn(e.target.value.replace(/\s+/g, ''))}
+                    placeholder="NISN (opsional)"
+                    className="sm:w-40 min-h-[40px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm font-mono"
+                  />
+                  <select
+                    required
+                    value={newSiswaKelas}
+                    onChange={(e) => setNewSiswaKelas(e.target.value)}
+                    className="min-h-[40px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white"
+                  >
+                    {activeKelasList.map((k) => (
+                      <option key={k.id} value={k.nama}>
+                        Kelas {k.nama}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="submit"
+                    className="min-h-[40px] px-4 rounded-xl bg-teal-700 text-white text-xs sm:text-sm font-semibold hover:bg-teal-800 inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Tambah Siswa</span>
+                  </button>
+                </form>
+              )}
+
+              {identitasMigrationRequired && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-[11px] sm:text-xs text-amber-900">
+                  Kolom identitas rapor di tabel <code className="font-mono">smf_siswa</code> belum aktif di database. Jalankan pembaruan <code className="font-mono">supabase/migrations/20261208_rapor_fase1_fase3.sql</code> di Supabase SQL Editor agar tombol Identitas dan Impor Identitas Rapor dapat menyimpan data.
+                </div>
+              )}
+
+              <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+                <div className="p-3.5 sm:p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="relative flex-1 max-w-sm">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="search"
+                      value={siswaSearch}
+                      onChange={(e) => setSiswaSearch(e.target.value)}
+                      placeholder="Cari nama atau NISN siswa..."
+                      className="w-full min-h-[38px] pl-9 pr-3 rounded-xl border border-slate-300 text-xs sm:text-sm"
+                    />
+                  </div>
               <div className="flex flex-wrap items-center gap-2">
                 <select
                   value={siswaFilterKelas}
@@ -895,6 +1105,7 @@ export function AdminHubView({
                 {filteredSiswa.map((s, idx) => {
                   const isEditing = editingSiswaId === s.id;
                   const isArchived = !s.aktif;
+                  const hasIdentity = Boolean(s.nis || s.nisn || s.nama_ayah || s.nama_ibu);
                   return (
                     <div
                       key={s.id}
@@ -939,7 +1150,7 @@ export function AdminHubView({
                         </div>
                       ) : (
                         <>
-                          <div className="min-w-0 flex items-center gap-2">
+                          <div className="min-w-0 flex flex-wrap items-center gap-2">
                             <span className="font-mono text-[11px] text-slate-400 tabular-nums w-6">
                               {idx + 1}.
                             </span>
@@ -953,69 +1164,90 @@ export function AdminHubView({
                             <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
                               {s.kelas}
                             </span>
+                            {(s.nis || s.nisn) && (
+                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200">
+                                {s.nisn ? `NISN ${s.nisn}` : `NIS ${s.nis}`}
+                              </span>
+                            )}
                             {isArchived && (
                               <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
                                 Arsip
                               </span>
                             )}
                           </div>
-                          {!readOnly && (
-                            <div className="flex items-center gap-1 shrink-0">
-                              {isArchived ? (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleRestoreSiswa(s.id, s.nama)}
-                                  className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-lg border border-teal-200 bg-teal-50 text-teal-800 text-xs font-semibold hover:bg-teal-100 cursor-pointer"
-                                >
-                                  <RotateCcw className="w-3.5 h-3.5" />
-                                  <span>Pulihkan</span>
-                                </button>
-                              ) : (
-                                <>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {!isArchived && (
+                              <button
+                                type="button"
+                                onClick={() => openIdentitasModal(s)}
+                                className={`inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                                  hasIdentity
+                                    ? 'border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100'
+                                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                                }`}
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                <span>{readOnly ? 'Lihat Identitas' : 'Identitas'}</span>
+                              </button>
+                            )}
+                            {!readOnly && (
+                              <>
+                                {isArchived ? (
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      setConfirmDeleteSiswaId(null);
-                                      setEditingSiswaId(s.id);
-                                      setEditSiswaNama(s.nama);
-                                      setEditSiswaKelas(s.kelas);
-                                    }}
-                                    className="min-h-[34px] min-w-[34px] rounded-lg text-slate-500 hover:text-teal-700 hover:bg-teal-50 flex items-center justify-center cursor-pointer"
-                                    aria-label={`Edit siswa ${s.nama}`}
+                                    onClick={() => void handleRestoreSiswa(s.id, s.nama)}
+                                    className="inline-flex items-center gap-1 min-h-[34px] px-2.5 rounded-lg border border-teal-200 bg-teal-50 text-teal-800 text-xs font-semibold hover:bg-teal-100 cursor-pointer"
                                   >
-                                    <Pencil className="w-4 h-4" />
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                    <span>Pulihkan</span>
                                   </button>
-                                  {confirmDeleteSiswaId === s.id ? (
-                                    <div className="inline-flex items-center gap-1.5">
-                                      <button
-                                        type="button"
-                                        onClick={() => void handleDeleteSiswa(s.id, s.nama)}
-                                        className="min-h-[34px] px-2.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 cursor-pointer"
-                                      >
-                                        Ya, Hapus
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => setConfirmDeleteSiswaId(null)}
-                                        className="min-h-[34px] px-2 rounded-lg border border-slate-200 text-xs text-slate-600 cursor-pointer"
-                                      >
-                                        Batal
-                                      </button>
-                                    </div>
-                                  ) : (
+                                ) : (
+                                  <>
                                     <button
                                       type="button"
-                                      onClick={() => setConfirmDeleteSiswaId(s.id)}
-                                      className="min-h-[34px] min-w-[34px] rounded-lg text-slate-400 hover:text-red-700 hover:bg-red-50 flex items-center justify-center cursor-pointer"
-                                      aria-label={`Hapus siswa ${s.nama}`}
+                                      onClick={() => {
+                                        setConfirmDeleteSiswaId(null);
+                                        setEditingSiswaId(s.id);
+                                        setEditSiswaNama(s.nama);
+                                        setEditSiswaKelas(s.kelas);
+                                      }}
+                                      className="min-h-[34px] min-w-[34px] rounded-lg text-slate-500 hover:text-teal-700 hover:bg-teal-50 flex items-center justify-center cursor-pointer"
+                                      aria-label={`Edit siswa ${s.nama}`}
                                     >
-                                      <Trash2 className="w-4 h-4" />
+                                      <Pencil className="w-4 h-4" />
                                     </button>
-                                  )}
-                                </>
-                              )}
-                            </div>
-                          )}
+                                    {confirmDeleteSiswaId === s.id ? (
+                                      <div className="inline-flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleDeleteSiswa(s.id, s.nama)}
+                                          className="min-h-[34px] px-2.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 cursor-pointer"
+                                        >
+                                          Ya, Hapus
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteSiswaId(null)}
+                                          className="min-h-[34px] px-2 rounded-lg border border-slate-200 text-xs text-slate-600 cursor-pointer"
+                                        >
+                                          Batal
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteSiswaId(s.id)}
+                                        className="min-h-[34px] min-w-[34px] rounded-lg text-slate-400 hover:text-red-700 hover:bg-red-50 flex items-center justify-center cursor-pointer"
+                                        aria-label={`Hapus siswa ${s.nama}`}
+                                      >
+                                        <Trash2 className="w-4 h-4" />
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                              </>
+                            )}
+                          </div>
                         </>
                       )}
                     </div>
@@ -1024,6 +1256,8 @@ export function AdminHubView({
               </div>
             )}
           </div>
+            </>
+          )}
         </div>
       )}
 
@@ -1092,16 +1326,16 @@ export function AdminHubView({
                 disabled={readOnly}
                 value={judulSumatif}
                 onChange={(e) => setJudulSumatif(e.target.value)}
-                placeholder="Sumatif Akhir Tahun 2025/2026"
+                placeholder="Asesmen Sumatif Akhir Semester 2026/2027"
                 className="w-full min-h-[40px] sm:min-h-[42px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-teal-700 disabled:bg-slate-100"
               />
               {!readOnly && (
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                   <span className="text-slate-500">Pilih cepat:</span>
                   {[
-                    'Sumatif Akhir Semester',
-                    'Sumatif Akhir Tahun',
-                    'Sumatif Tengah Semester',
+                    'Asesmen Sumatif Akhir Semester',
+                    'Asesmen Sumatif Akhir Tahun',
+                    'Asesmen Sumatif Tengah Semester',
                   ].map((preset) => (
                     <button
                       key={preset}
@@ -1188,6 +1422,136 @@ export function AdminHubView({
             )}
           </div>
 
+          <div className="pt-2 border-t border-slate-200 space-y-3.5">
+            <div>
+              <h3 className="font-display text-xs sm:text-base font-bold text-slate-900">
+                Pengaturan Cetak Rapor (A4)
+              </h3>
+              <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5">
+                Digunakan untuk kop halaman nilai serta kolom tanda tangan Kepala Sekolah dan Wali Kelas.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-[11px] sm:text-xs font-semibold text-slate-700 mb-1">
+                  Semester
+                </label>
+                <select
+                  disabled={readOnly}
+                  value={semester}
+                  onChange={(e) => setSemester(e.target.value)}
+                  className="w-full min-h-[40px] sm:min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-teal-700 disabled:bg-slate-100"
+                >
+                  <option value="Ganjil">Ganjil</option>
+                  <option value="Genap">Genap</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] sm:text-xs font-semibold text-slate-700 mb-1">
+                  Tahun Ajaran
+                </label>
+                <input
+                  type="text"
+                  disabled={readOnly}
+                  value={tahunAjaran}
+                  onChange={(e) => setTahunAjaran(e.target.value)}
+                  placeholder="2026/2027"
+                  className="w-full min-h-[40px] sm:min-h-[42px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-teal-700 disabled:bg-slate-100"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] sm:text-xs font-semibold text-slate-700 mb-1">
+                  Kota Tanda Tangan
+                </label>
+                <input
+                  type="text"
+                  disabled={readOnly}
+                  value={kotaTtd}
+                  onChange={(e) => setKotaTtd(e.target.value)}
+                  placeholder="Kraksaan"
+                  className="w-full min-h-[40px] sm:min-h-[42px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-teal-700 disabled:bg-slate-100"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] sm:text-xs font-semibold text-slate-700 mb-1">
+                  Tanggal Rapor
+                </label>
+                <input
+                  type="date"
+                  disabled={readOnly}
+                  value={toDateInputValue(tanggalRapor)}
+                  onChange={(e) => setTanggalRapor(e.target.value)}
+                  className="w-full min-h-[40px] sm:min-h-[42px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-teal-700 disabled:bg-slate-100"
+                />
+                {tanggalRapor && (
+                  <p className="mt-1 text-[10px] text-slate-500">
+                    Tampilan rapor: {formatTanggalIndo(tanggalRapor)}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-[11px] sm:text-xs font-semibold text-slate-700 mb-1">
+                  Nama Kepala Sekolah
+                </label>
+                <input
+                  type="text"
+                  disabled={readOnly}
+                  value={namaKepsek}
+                  onChange={(e) => setNamaKepsek(e.target.value)}
+                  placeholder="SUCI MULYANA, S.Pd., M.M."
+                  className="w-full min-h-[40px] sm:min-h-[42px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-teal-700 disabled:bg-slate-100"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] sm:text-xs font-semibold text-slate-700 mb-1">
+                  NIP Kepala Sekolah (opsional)
+                </label>
+                <input
+                  type="text"
+                  disabled={readOnly}
+                  value={nipKepsek}
+                  onChange={(e) => setNipKepsek(e.target.value)}
+                  placeholder="-"
+                  className="w-full min-h-[40px] sm:min-h-[42px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-teal-700 disabled:bg-slate-100"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] sm:text-xs font-semibold text-slate-700 mb-1">
+                  NPSN (opsional)
+                </label>
+                <input
+                  type="text"
+                  disabled={readOnly}
+                  value={npsn}
+                  onChange={(e) => setNpsn(e.target.value)}
+                  placeholder="205xxxxx"
+                  className="w-full min-h-[40px] sm:min-h-[42px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-teal-700 disabled:bg-slate-100"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] sm:text-xs font-semibold text-slate-700 mb-1">
+                  Alamat Sekolah (opsional)
+                </label>
+                <input
+                  type="text"
+                  disabled={readOnly}
+                  value={alamatSekolah}
+                  onChange={(e) => setAlamatSekolah(e.target.value)}
+                  placeholder="Kraksaan, Probolinggo"
+                  className="w-full min-h-[40px] sm:min-h-[42px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-teal-700 disabled:bg-slate-100"
+                />
+              </div>
+            </div>
+          </div>
+
           {!readOnly && (
             <button
               type="submit"
@@ -1202,9 +1566,42 @@ export function AdminHubView({
       )}
 
       {tab === 'kelas_mapel' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
-          {/* Dynamic Kelas */}
-          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3.5">
+        <div className="space-y-4">
+          {!readOnly && (
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl">
+              {(
+                [
+                  {id: 'manual', label: 'Kelola Manual'},
+                  {id: 'impor', label: 'Impor Daftar Mapel (TSV)'},
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setKelasMapelMode(m.id)}
+                  className={`min-h-[34px] px-3 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    kelasMapelMode === m.id
+                      ? 'bg-teal-700 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {!readOnly && kelasMapelMode === 'impor' ? (
+            <AdminImportPanel
+              pengaturan={pengaturan}
+              readOnly={readOnly}
+              fixedKind="mapel"
+              onImported={() => void loadAll()}
+            />
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
+              {/* Dynamic Kelas */}
+              <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3.5">
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
                 Daftar Kelas Dinamis
@@ -1599,15 +1996,50 @@ export function AdminHubView({
             )}
           </div>
         </div>
+          )}
+        </div>
       )}
 
       {tab === 'akun' && (
         <div className="space-y-4">
           {!readOnly && (
-            <form
-              onSubmit={handleCreateProfile}
-              className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3.5"
-            >
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl">
+              {(
+                [
+                  {id: 'manual', label: 'Kelola Manual'},
+                  {id: 'impor', label: 'Impor Daftar Guru (TSV)'},
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setAkunMode(m.id)}
+                  className={`min-h-[34px] px-3 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    akunMode === m.id
+                      ? 'bg-teal-700 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {!readOnly && akunMode === 'impor' ? (
+            <AdminImportPanel
+              pengaturan={pengaturan}
+              readOnly={readOnly}
+              fixedKind="guru"
+              onImported={() => void loadAll()}
+            />
+          ) : (
+            <>
+              {!readOnly && (
+                <form
+                  onSubmit={handleCreateProfile}
+                  className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3.5"
+                >
               <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
                 <UserPlus className="w-4 h-4 text-teal-700" />
                 Tambah Akun Guru / Panitia / Admin
@@ -1875,16 +2307,51 @@ export function AdminHubView({
               );
             })}
           </div>
+            </>
+          )}
         </div>
       )}
 
       {tab === 'pemetaan' && (
         <div className="space-y-4">
           {!readOnly && (
-            <form
-              onSubmit={handleAddMapping}
-              className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-4 gap-2.5"
-            >
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl">
+              {(
+                [
+                  {id: 'manual', label: 'Kelola Manual'},
+                  {id: 'impor', label: 'Impor Pemetaan (TSV)'},
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setPemetaanMode(m.id)}
+                  className={`min-h-[34px] px-3 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    pemetaanMode === m.id
+                      ? 'bg-teal-700 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {!readOnly && pemetaanMode === 'impor' ? (
+            <AdminImportPanel
+              pengaturan={pengaturan}
+              readOnly={readOnly}
+              fixedKind="pemetaan"
+              onImported={() => void loadAll()}
+            />
+          ) : (
+            <>
+              {!readOnly && (
+                <form
+                  onSubmit={handleAddMapping}
+                  className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-4 gap-2.5"
+                >
               <select
                 value={mapGuruId}
                 onChange={(e) => setMapGuruId(e.target.value)}
@@ -2096,6 +2563,121 @@ export function AdminHubView({
               </div>
             )}
           </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Modal Identitas Rapor Siswa (Halaman 1) */}
+      {identitasModalSiswa && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-sm p-0 sm:p-4"
+          onClick={() => setIdentitasModalSiswa(null)}
+        >
+          <form
+            onSubmit={handleSaveIdentitasSiswa}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-2xl bg-white rounded-t-2xl sm:rounded-2xl border border-slate-200 shadow-xl p-4 sm:p-6 max-h-[90vh] overflow-y-auto space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-medium text-teal-700">
+                  Identitas Rapor Halaman 1 · Kelas {identitasModalSiswa.kelas}
+                </div>
+                <h3 className="font-display text-base sm:text-lg font-bold text-slate-900">
+                  {identitasModalSiswa.nama}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIdentitasModalSiswa(null)}
+                aria-label="Tutup modal identitas siswa"
+                className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs sm:text-sm">
+              {(
+                [
+                  {key: 'nis', label: 'NIS', placeholder: '26001', type: 'text'},
+                  {key: 'nisn', label: 'NISN', placeholder: '0123456789', type: 'text'},
+                  {key: 'jenis_kelamin', label: 'Jenis Kelamin', placeholder: 'Laki-laki / Perempuan', type: 'text'},
+                  {key: 'tempat_lahir', label: 'Tempat Lahir', placeholder: 'Probolinggo', type: 'text'},
+                  {key: 'tanggal_lahir', label: 'Tanggal Lahir', placeholder: '', type: 'date'},
+                  {key: 'agama', label: 'Agama', placeholder: 'Islam', type: 'text'},
+                  {key: 'status_keluarga', label: 'Status Dalam Keluarga', placeholder: 'Anak Kandung', type: 'text'},
+                  {key: 'anak_ke', label: 'Anak Ke', placeholder: '1', type: 'text'},
+                  {key: 'sekolah_asal', label: 'Sekolah Asal', placeholder: 'SDN / MI ...', type: 'text'},
+                  {key: 'diterima_kelas', label: 'Diterima Di Kelas', placeholder: 'VII A', type: 'text'},
+                  {key: 'diterima_tanggal', label: 'Diterima Pada Tanggal', placeholder: '', type: 'date'},
+                  {key: 'nama_ayah', label: 'Nama Ayah', placeholder: 'Nama ayah', type: 'text'},
+                  {key: 'nama_ibu', label: 'Nama Ibu', placeholder: 'Nama ibu', type: 'text'},
+                  {key: 'pekerjaan_ayah', label: 'Pekerjaan Ayah', placeholder: 'Wiraswasta', type: 'text'},
+                  {key: 'pekerjaan_ibu', label: 'Pekerjaan Ibu', placeholder: 'Ibu Rumah Tangga', type: 'text'},
+                ] as const
+              ).map((field) => {
+                const isDate = field.type === 'date';
+                const rawVal = identitasForm[field.key];
+                return (
+                  <div key={field.key}>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      {field.label}
+                    </label>
+                    <input
+                      type={field.type}
+                      disabled={readOnly}
+                      value={isDate ? toDateInputValue(rawVal) : rawVal}
+                      onChange={(e) =>
+                        setIdentitasForm((prev) => ({...prev, [field.key]: e.target.value}))
+                      }
+                      placeholder={field.placeholder}
+                      className="w-full min-h-[38px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white disabled:bg-slate-100"
+                    />
+                    {isDate && rawVal && (
+                      <p className="mt-1 text-[10px] text-slate-500">
+                        Tampilan rapor: {formatTanggalIndo(rawVal)}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Alamat Peserta Didik
+                </label>
+                <input
+                  type="text"
+                  disabled={readOnly}
+                  value={identitasForm.alamat}
+                  onChange={(e) => setIdentitasForm((prev) => ({...prev, alamat: e.target.value}))}
+                  placeholder="Alamat lengkap siswa..."
+                  className="w-full min-h-[38px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm disabled:bg-slate-100"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setIdentitasModalSiswa(null)}
+                className="min-h-[40px] px-4 rounded-xl border border-slate-200 text-xs sm:text-sm font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                Tutup
+              </button>
+              {!readOnly && (
+                <button
+                  type="submit"
+                  disabled={savingIdentitas}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-teal-700 text-white text-xs sm:text-sm font-semibold hover:bg-teal-800 disabled:opacity-60 cursor-pointer"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>{savingIdentitas ? 'Menyimpan...' : 'Simpan Identitas'}</span>
+                </button>
+              )}
+            </div>
+          </form>
         </div>
       )}
     </div>
