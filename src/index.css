@@ -66,7 +66,8 @@ input[type="number"] {
     page-break-after: always;
   }
 
-  .rapor-sheet-page.rapor-sheet-cover {
+  .rapor-sheet-page.rapor-sheet-cover,
+  .rapor-sheet-page.rapor-sheet-identitas {
     min-height: 266mm !important;
   }
 
@@ -78,6 +79,15 @@ input[type="number"] {
   .rapor-avoid-break {
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+
+  .rapor-heading-keep {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .rapor-sheet-page thead {
+    display: table-header-group;
   }
 }
 

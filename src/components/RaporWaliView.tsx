@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {apiFetch, apiFetchCached, getApiCache} from '../lib/api';
+import {formatTanggalIndo} from '../lib/dateFormat';
 import type {
   RaporCatatanItem,
   RaporCetakDataResponse,
@@ -290,7 +291,7 @@ export function RaporWaliView({
 
   useEffect(() => {
     if (pageMode === 'cetak' && data?.kelas) {
-      void loadCetakData(data.kelas, false);
+      void loadCetakData(data.kelas, true);
     }
   }, [pageMode, data?.kelas, loadCetakData]);
 
@@ -494,6 +495,24 @@ export function RaporWaliView({
     };
   }, [students, studentProgressMap]);
 
+  const academicProgressInfo = useMemo(() => {
+    if (!cetakData || cetakData.kelas !== data?.kelas) {
+      return {totalMapel: 0, filledBySiswa: new Map<string, number>(), loaded: false};
+    }
+    const academicMapels = cetakData.excluded_konversi_mapel_id
+      ? cetakData.mapel_list.filter((m) => m.id !== cetakData.excluded_konversi_mapel_id)
+      : cetakData.mapel_list;
+    const academicIds = new Set(academicMapels.map((m) => m.id));
+    const filledBySiswa = new Map<string, number>();
+    for (const n of cetakData.nilai) {
+      if (!academicIds.has(n.mapel_id)) continue;
+      if (n.nilai_akhir !== null) {
+        filledBySiswa.set(n.siswa_id, (filledBySiswa.get(n.siswa_id) || 0) + 1);
+      }
+    }
+    return {totalMapel: academicMapels.length, filledBySiswa, loaded: true};
+  }, [cetakData, data?.kelas]);
+
   const previewStudents = useMemo(() => {
     if (!printPreviewStudentIds || !data?.students) return null;
     const idSet = new Set(printPreviewStudentIds);
@@ -563,11 +582,16 @@ export function RaporWaliView({
           : null;
 
       const mentorsMap = data?.kanvas_mentors_by_kelas || {};
-      const matchedMentorNames =
-        Object.entries(mentorsMap).find(
-          ([kName]) => kName.trim().toLowerCase() === draft.kanvasKelas.trim().toLowerCase()
-        )?.[1] || [];
-      const kanvasLockedByMentor = user.role !== 'admin' && matchedMentorNames.length > 0;
+      const savedKanvasKelas = (currentKanvasSavedRow?.kelas_program || '').trim().toLowerCase();
+      const draftKanvasKelas = draft.kanvasKelas.trim().toLowerCase();
+      const hasMentoredSaved = Object.entries(mentorsMap).some(
+        ([kName, names]) => kName.trim().toLowerCase() === savedKanvasKelas && names.length > 0
+      );
+      const hasMentoredDraft = Object.entries(mentorsMap).some(
+        ([kName, names]) => kName.trim().toLowerCase() === draftKanvasKelas && names.length > 0
+      );
+      const kanvasLockedByMentor =
+        user.role !== 'admin' && (hasMentoredSaved || hasMentoredDraft);
 
       const payload =
         subTab === 'profil'
@@ -663,14 +687,6 @@ export function RaporWaliView({
     }
   };
 
-  const currentKanvasMentors = useMemo(() => {
-    const map = data?.kanvas_mentors_by_kelas || {};
-    const target = draft.kanvasKelas.trim().toLowerCase();
-    if (!target) return [];
-    const found = Object.entries(map).find(([k]) => k.trim().toLowerCase() === target);
-    return found ? found[1] : [];
-  }, [data?.kanvas_mentors_by_kelas, draft.kanvasKelas]);
-
   const currentKanvasSavedRow = useMemo(() => {
     if (!currentStudent || !data) return null;
     return (
@@ -679,6 +695,23 @@ export function RaporWaliView({
       ) || null
     );
   }, [currentStudent, data]);
+
+  const savedKanvasMentors = useMemo(() => {
+    const map = data?.kanvas_mentors_by_kelas || {};
+    const target = (currentKanvasSavedRow?.kelas_program || '').trim().toLowerCase();
+    if (!target) return [];
+    const found = Object.entries(map).find(([k]) => k.trim().toLowerCase() === target);
+    return found ? found[1] : [];
+  }, [data?.kanvas_mentors_by_kelas, currentKanvasSavedRow?.kelas_program]);
+
+  const currentKanvasMentors = useMemo(() => {
+    if (savedKanvasMentors.length > 0) return savedKanvasMentors;
+    const map = data?.kanvas_mentors_by_kelas || {};
+    const target = draft.kanvasKelas.trim().toLowerCase();
+    if (!target) return [];
+    const found = Object.entries(map).find(([k]) => k.trim().toLowerCase() === target);
+    return found ? found[1] : [];
+  }, [savedKanvasMentors, data?.kanvas_mentors_by_kelas, draft.kanvasKelas]);
 
   const handleSelectStudent = (nextId: string) => {
     if (nextId === selectedSiswaId) return;
@@ -890,7 +923,7 @@ export function RaporWaliView({
   const konversiSource = data.program_konversi_source || null;
   const currentKonversiInfo =
     konversiSource && currentStudent ? konversiSource.by_siswa[currentStudent.id] || null : null;
-  const isKanvasLockedByMentor = user.role !== 'admin' && currentKanvasMentors.length > 0;
+  const isKanvasLockedByMentor = user.role !== 'admin' && savedKanvasMentors.length > 0;
 
   const hasAnySectionChecked =
     printSections.cover || printSections.identitas || printSections.rapor;
@@ -901,9 +934,7 @@ export function RaporWaliView({
       return;
     }
     if (!data?.kelas) return;
-    const loaded = cetakData && cetakData.kelas === data.kelas
-      ? cetakData
-      : await loadCetakData(data.kelas, true);
+    const loaded = await loadCetakData(data.kelas, true);
     if (!loaded) {
       toast.error('Data nilai rapor belum dapat dimuat untuk pratinjau cetak.');
       return;
@@ -1139,13 +1170,18 @@ export function RaporWaliView({
                 {
                   students.filter((s) => {
                     const p = studentProgressMap.get(s.id);
-                    return Boolean(p && p.profilCount === 8 && p.hasProgram && p.hasCatatan);
+                    const nilaiOk =
+                      !academicProgressInfo.loaded ||
+                      academicProgressInfo.totalMapel === 0 ||
+                      (academicProgressInfo.filledBySiswa.get(s.id) || 0) ===
+                        academicProgressInfo.totalMapel;
+                    return Boolean(p && p.profilCount === 8 && p.hasProgram && p.hasCatatan && nilaiOk);
                   }).length
                 }
                 <span className="text-sm font-normal text-slate-400">/{students.length}</span>
               </div>
               <div className="mt-1 text-[10px] sm:text-[11px] text-slate-500">
-                Profil, Program &amp; Catatan lengkap
+                Nilai mapel, profil, program &amp; catatan lengkap
               </div>
             </div>
 
@@ -1170,7 +1206,10 @@ export function RaporWaliView({
                 {data.pengaturan.semester || 'Ganjil'} · {data.pengaturan.tahun_ajaran || '2026/2027'}
               </div>
               <div className="mt-1 text-[10px] sm:text-[11px] text-slate-500 truncate">
-                Tgl Rapor: {data.pengaturan.tanggal_rapor || '—'}
+                Tgl Rapor:{' '}
+                {formatTanggalIndo(data.pengaturan.tanggal_rapor) ||
+                  data.pengaturan.tanggal_rapor ||
+                  '—'}
               </div>
             </div>
 
@@ -1182,8 +1221,11 @@ export function RaporWaliView({
                 {data.pengaturan.nama_kepsek || 'Belum diatur'}
               </div>
               <div className="mt-1 text-[10px] sm:text-[11px] text-slate-500 truncate">
-                Wali: {cetakData?.wali_kelas?.nama || 'Belum dipetakan'} ·{' '}
-                {data.pengaturan.kota_ttd || 'Kraksaan'}
+                Wali:{' '}
+                {loadingCetak && !cetakData
+                  ? 'Memuat...'
+                  : cetakData?.wali_kelas?.nama || 'Belum dipetakan'}{' '}
+                · {data.pengaturan.kota_ttd || 'Kraksaan'}
               </div>
             </div>
           </div>
@@ -1288,7 +1330,10 @@ export function RaporWaliView({
             <div className="md:hidden divide-y divide-slate-100">
               {students.map((s, idx) => {
                 const p = studentProgressMap.get(s.id);
-                const ready = Boolean(p && p.profilCount === 8 && p.hasProgram && p.hasCatatan);
+                const nilaiFilled = academicProgressInfo.filledBySiswa.get(s.id) || 0;
+                const totalMapel = academicProgressInfo.totalMapel;
+                const nilaiOk = !academicProgressInfo.loaded || totalMapel === 0 || nilaiFilled === totalMapel;
+                const ready = Boolean(p && p.profilCount === 8 && p.hasProgram && p.hasCatatan && nilaiOk);
                 return (
                   <div key={s.id} className="p-3.5 flex items-center justify-between gap-2.5">
                     <div className="min-w-0">
@@ -1299,6 +1344,12 @@ export function RaporWaliView({
                         {s.nama}
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono tabular-nums text-slate-600">
+                        {academicProgressInfo.loaded && (
+                          <>
+                            <span>Mapel {nilaiFilled}/{totalMapel}</span>
+                            <span>·</span>
+                          </>
+                        )}
                         <span>Profil {p?.profilCount ?? 0}/8</span>
                         <span>·</span>
                         <span>{p?.hasProgram ? 'Program OK' : 'Program —'}</span>
@@ -1313,7 +1364,7 @@ export function RaporWaliView({
                           onClick={() => handleOpenStudentProfil(s.id)}
                           className="min-h-[34px] px-2.5 rounded-lg text-[11px] font-semibold border border-amber-200 bg-amber-50 text-amber-800 cursor-pointer"
                         >
-                          Lengkapi
+                          {readOnly ? 'Lihat' : 'Lengkapi'}
                         </button>
                       )}
                       <button
@@ -1338,6 +1389,7 @@ export function RaporWaliView({
                     <th className="py-2.5 px-3 w-12 text-center">No</th>
                     <th className="py-2.5 px-3">Nama Siswa</th>
                     <th className="py-2.5 px-3">NIS / NISN</th>
+                    <th className="py-2.5 px-3 text-center">Nilai Mapel</th>
                     <th className="py-2.5 px-3 text-center">Profil Lulusan</th>
                     <th className="py-2.5 px-3 text-center">Program Unggulan</th>
                     <th className="py-2.5 px-3 text-center">Ekskul</th>
@@ -1349,7 +1401,10 @@ export function RaporWaliView({
                 <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
                   {students.map((s, idx) => {
                     const p = studentProgressMap.get(s.id);
-                    const ready = Boolean(p && p.profilCount === 8 && p.hasProgram && p.hasCatatan);
+                    const nilaiFilled = academicProgressInfo.filledBySiswa.get(s.id) || 0;
+                    const totalMapel = academicProgressInfo.totalMapel;
+                    const nilaiOk = !academicProgressInfo.loaded || totalMapel === 0 || nilaiFilled === totalMapel;
+                    const ready = Boolean(p && p.profilCount === 8 && p.hasProgram && p.hasCatatan && nilaiOk);
                     return (
                       <tr key={s.id} className="hover:bg-slate-50/70">
                         <td className="py-2.5 px-3 text-center font-mono text-slate-400 tabular-nums">
@@ -1358,6 +1413,21 @@ export function RaporWaliView({
                         <td className="py-2.5 px-3 font-semibold text-slate-900">{s.nama}</td>
                         <td className="py-2.5 px-3 font-mono text-xs text-slate-500 tabular-nums">
                           {s.nis || s.nisn ? [s.nis, s.nisn].filter(Boolean).join(' / ') : '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-mono tabular-nums">
+                          {academicProgressInfo.loaded ? (
+                            <span
+                              className={
+                                totalMapel > 0 && nilaiFilled === totalMapel
+                                  ? 'text-emerald-700 font-semibold'
+                                  : 'text-amber-700'
+                              }
+                            >
+                              {nilaiFilled}/{totalMapel}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">...</span>
+                          )}
                         </td>
                         <td className="py-2.5 px-3 text-center font-mono tabular-nums">
                           <span
@@ -1403,7 +1473,7 @@ export function RaporWaliView({
                               onClick={() => handleOpenStudentProfil(s.id)}
                               className="text-xs font-semibold text-amber-700 hover:underline cursor-pointer"
                             >
-                              Lengkapi
+                              {readOnly ? 'Lihat' : 'Lengkapi'}
                             </button>
                           )}
                         </td>
@@ -1700,6 +1770,37 @@ export function RaporWaliView({
               </tbody>
             </table>
           </div>
+
+          {!readOnly && students.length > 0 && (
+            <div className="px-4 sm:px-5 py-3.5 border-t border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-end gap-2">
+              {templateMassalAktif && (
+                <button
+                  type="button"
+                  onClick={handleFillEmptySampleCatatan}
+                  className="w-full sm:w-auto min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4 text-teal-700" />
+                  <span>Isi Contoh Catatan (Kosong)</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleSaveBatch}
+                disabled={savingBatch}
+                className="w-full sm:w-auto min-h-[40px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Save className="w-4 h-4" />
+                <span>
+                  {savingBatch
+                    ? 'Menyimpan...'
+                    : batchDirty
+                      ? `Simpan Perubahan (${changedBatchRows.length} Siswa)*`
+                      : 'Simpan Absensi & Catatan'}
+                </span>
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         /* SUB-TAB 1 (DIMENSI PROFIL) & SUB-TAB 2 (PROGRAM & EKSKUL) */
@@ -2207,11 +2308,21 @@ export function RaporWaliView({
                                   !activeKanvasClassOptions.includes(draft.kanvasKelas) && (
                                     <option value={draft.kanvasKelas}>{draft.kanvasKelas}</option>
                                   )}
-                                {activeKanvasClassOptions.map((cls) => (
-                                  <option key={cls} value={cls}>
-                                    {cls}
-                                  </option>
-                                ))}
+                                {activeKanvasClassOptions.map((cls) => {
+                                  const mentors =
+                                    Object.entries(data.kanvas_mentors_by_kelas || {}).find(
+                                      ([k]) => k.trim().toLowerCase() === cls.trim().toLowerCase()
+                                    )?.[1] || [];
+                                  const disabledForWali = user.role !== 'admin' && mentors.length > 0;
+                                  return (
+                                    <option key={cls} value={cls} disabled={disabledForWali}>
+                                      {cls}
+                                      {disabledForWali
+                                        ? ` (Dikelola Mentor: ${mentors.join(', ')})`
+                                        : ''}
+                                    </option>
+                                  );
+                                })}
                               </select>
                             ) : (
                               <>

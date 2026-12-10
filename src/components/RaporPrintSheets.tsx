@@ -139,15 +139,11 @@ export function RaporPrintSheets({
         const sCatatan = catatanMap.get(s.id);
         const konversiInfo = raporData.program_konversi_source?.by_siswa[s.id];
 
-        const utamaPredikat =
-          (sProg?.utama?.predikat || '').trim() || (konversiInfo?.predikat || '').trim();
-        const usedKonversi =
-          !((sProg?.utama?.predikat || '').trim()) && Boolean((konversiInfo?.predikat || '').trim());
-        const utamaKeterangan =
-          (sProg?.utama?.keterangan || '').trim() ||
-          (usedKonversi && raporData.program_konversi_source?.mapel_nama
-            ? `Konversi nilai ${raporData.program_konversi_source.mapel_nama}`
-            : '');
+        const hasKonversiAktif = Boolean(raporData.program_konversi_source);
+        const utamaPredikat = hasKonversiAktif
+          ? (konversiInfo?.predikat || '').trim()
+          : (sProg?.utama?.predikat || '').trim();
+        const utamaKeterangan = (sProg?.utama?.keterangan || '').trim();
 
         const nisNisnLabel =
           [(s.nis || '').trim(), (s.nisn || '').trim()].filter(Boolean).join(' / ') || '-';
@@ -156,7 +152,7 @@ export function RaporPrintSheets({
         return (
           <Fragment key={s.id}>
             {sections.cover && (
-              <section className="rapor-sheet-page rapor-sheet-cover bg-white border border-slate-300 shadow-xs mx-auto w-full max-w-[210mm] min-h-[272mm] px-10 py-14 flex flex-col justify-between text-center text-slate-900">
+              <section className="rapor-sheet-page rapor-sheet-cover bg-white border border-slate-300 shadow-xs mx-auto w-[210mm] shrink-0 min-h-[272mm] px-10 py-14 flex flex-col justify-between text-center text-slate-900">
                 <div className="space-y-4">
                   <div className="flex justify-center">
                     {pengaturan.logo_url ? (
@@ -222,7 +218,7 @@ export function RaporPrintSheets({
             )}
 
             {sections.identitas && (
-              <section className="rapor-sheet-page bg-white border border-slate-300 shadow-xs mx-auto w-full max-w-[210mm] min-h-[272mm] px-8 py-9 text-slate-900 text-[12px] leading-snug flex flex-col justify-between">
+              <section className="rapor-sheet-page rapor-sheet-identitas bg-white border border-slate-300 shadow-xs mx-auto w-[210mm] shrink-0 min-h-[272mm] px-8 py-9 text-slate-900 text-[12px] leading-snug flex flex-col justify-between">
                 <div>
                   <div className="text-center border-b-2 border-slate-900 pb-3 mb-5">
                     <div className="font-display text-base font-bold uppercase tracking-wide">
@@ -289,7 +285,7 @@ export function RaporPrintSheets({
             )}
 
             {sections.rapor && (
-              <section className="rapor-sheet-page bg-white border border-slate-300 shadow-xs mx-auto w-full max-w-[210mm] px-7 py-7 text-slate-900 text-[11px] leading-[1.35] space-y-4">
+              <section className="rapor-sheet-page bg-white border border-slate-300 shadow-xs mx-auto w-[210mm] shrink-0 px-7 py-7 text-slate-900 text-[11px] leading-[1.35] space-y-4">
                 {/* Kop Laporan Hasil Belajar */}
                 <div className="flex items-center gap-3.5 border-b-2 border-slate-900 pb-2.5">
                   {pengaturan.logo_url && (
@@ -341,7 +337,7 @@ export function RaporPrintSheets({
                       <tr className="align-top">
                         <td className="py-0.5">Alamat</td>
                         <td className="py-0.5">:</td>
-                        <td className="py-0.5">{s.alamat || pengaturan.alamat_sekolah || '-'}</td>
+                        <td className="py-0.5">{pengaturan.alamat_sekolah || '-'}</td>
                       </tr>
                     </tbody>
                   </table>
@@ -374,7 +370,7 @@ export function RaporPrintSheets({
 
                 {/* A & B. Nilai Akademik dan Capaian Kompetensi */}
                 <div className="space-y-1.5">
-                  <div className="font-display text-[11.5px] font-bold">
+                  <div className="rapor-heading-keep font-display text-[11.5px] font-bold">
                     A &amp; B. Nilai Akademik dan Capaian Kompetensi
                   </div>
                   <table className="w-full border-collapse border border-slate-800 text-[10.5px]">
@@ -423,7 +419,7 @@ export function RaporPrintSheets({
 
                 {/* C. 8 Dimensi Profil Lulusan */}
                 <div className="space-y-1.5">
-                  <div className="font-display text-[11.5px] font-bold">
+                  <div className="rapor-heading-keep font-display text-[11.5px] font-bold">
                     C. Dimensi Profil Lulusan
                   </div>
                   <table className="w-full border-collapse border border-slate-800 text-[10.5px]">

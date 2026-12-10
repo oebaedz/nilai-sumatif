@@ -4214,7 +4214,10 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const waliProfile = profiles.find((p) => p.aktif && p.kelas_wali === targetKelas) || null;
+    const waliProfile =
+      profiles.find((p) => p.aktif && p.role === 'guru' && p.kelas_wali === targetKelas) ||
+      profiles.find((p) => p.aktif && p.kelas_wali === targetKelas) ||
+      null;
     const students = await dbListSiswa(targetKelas, true);
     const studentIds = students.map((s) => s.id);
     const konversiConfig = normalizeKonversiConfig(pengaturan.konversi_program);
