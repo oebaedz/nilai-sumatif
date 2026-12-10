@@ -38,3 +38,46 @@ input[type="number"] {
 .pin-mask {
   -webkit-text-security: disc;
 }
+
+@page {
+  size: A4 portrait;
+  margin: 10mm 12mm;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .rapor-sheet-page {
+    width: 100% !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .rapor-sheet-page.rapor-sheet-cover {
+    min-height: 266mm !important;
+  }
+
+  .rapor-sheet-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  .rapor-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+

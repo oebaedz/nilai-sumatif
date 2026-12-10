@@ -64,6 +64,8 @@ function invalidateAfterMutation(url: string): void {
       '/api/leger',
       '/api/remidi',
       '/api/kelengkapan',
+      '/api/capaian-kompetensi',
+      '/api/rapor/',
     ]);
     return;
   }
@@ -79,7 +81,25 @@ function invalidateAfterMutation(url: string): void {
     return;
   }
   if (path.startsWith('/api/rapor/')) {
-    invalidateApiCache(['/api/rapor/']);
+    invalidateApiCache(['/api/rapor/', '/api/dasbor']);
+    return;
+  }
+  if (path.startsWith('/api/kanvas/')) {
+    invalidateApiCache([
+      '/api/kanvas/',
+      '/api/guru/assignments',
+      '/api/rapor/',
+      '/api/dasbor',
+    ]);
+    return;
+  }
+  if (path.startsWith('/api/tp') || path.startsWith('/api/capaian-kompetensi')) {
+    invalidateApiCache([
+      '/api/capaian-kompetensi',
+      '/api/dasbor',
+      '/api/guru/assignments',
+      '/api/kelengkapan',
+    ]);
     return;
   }
   invalidateApiCache([path]);

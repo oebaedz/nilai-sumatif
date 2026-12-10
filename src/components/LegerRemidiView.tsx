@@ -1,4 +1,4 @@
-import {AlertTriangle, Download, Edit3, Lock, X} from 'lucide-react';
+import {AlertTriangle, Download, Edit3, Image as ImageIcon, Lock, X} from 'lucide-react';
 import {useCallback, useEffect, useMemo, useState} from 'react';
 import {apiFetch, apiFetchCached, getApiCache} from '../lib/api';
 import {getExamShortCode} from '../lib/examLabel';
@@ -8,13 +8,16 @@ import type {
   LegerCell,
   LegerResponse,
   MapelItem,
+  PengaturanData,
   RemidiItem,
   SessionUser,
 } from '../types';
 import {useToast} from './ToastProvider';
+import {WaliWahaModal} from './WaliWahaModal';
 
 interface Props {
   user: SessionUser;
+  pengaturan?: PengaturanData;
   initialKelas?: string;
 }
 
@@ -25,7 +28,7 @@ interface SelectedCellModal {
   cell: LegerCell;
 }
 
-export function LegerRemidiView({user, initialKelas}: Props) {
+export function LegerRemidiView({user, pengaturan, initialKelas}: Props) {
   const toast = useToast();
   const initialTargetKelas = initialKelas || user.kelas_wali || '';
   const initialLegerUrl = initialTargetKelas
@@ -56,6 +59,7 @@ export function LegerRemidiView({user, initialKelas}: Props) {
   const [editRph, setEditRph] = useState('');
   const [savingCell, setSavingCell] = useState(false);
   const [cellSaveError, setCellSaveError] = useState('');
+  const [showShareWahaModal, setShowShareWahaModal] = useState(false);
 
   useEffect(() => {
     if (initialKelas) {
@@ -195,7 +199,20 @@ export function LegerRemidiView({user, initialKelas}: Props) {
 
   const isTeacherViewingOwnMapelsOnly =
     user.role === 'guru' && leger && user.kelas_wali !== leger.kelas;
-  const examCode = getExamShortCode(leger?.pengaturan.judul_sumatif);
+  const examCode = getExamShortCode((leger?.pengaturan || pengaturan)?.judul_sumatif);
+  const effectiveKelasForWa = leger?.kelas || selectedKelas;
+  const canSendClassWa =
+    Boolean(effectiveKelasForWa) &&
+    (user.role === 'admin' || (user.role === 'guru' && user.kelas_wali === effectiveKelasForWa));
+  const panitiaHasEditableMapels =
+    user.role === 'panitia' && Boolean(leger && leger.editable_mapel_ids.length > 0);
+  const effectivePengaturan = useMemo(() => {
+    if (!leger?.pengaturan && !pengaturan) return undefined;
+    return {
+      ...(leger?.pengaturan || pengaturan!),
+      ...(pengaturan?.waha_groups ? {waha_groups: pengaturan.waha_groups} : {}),
+    };
+  }, [leger?.pengaturan, pengaturan]);
 
   return (
     <div className="space-y-3.5 sm:space-y-4">
@@ -215,7 +232,11 @@ export function LegerRemidiView({user, initialKelas}: Props) {
               <>
                 <span aria-hidden="true">·</span>
                 {user.role === 'panitia' ? (
-                  <span className="text-slate-600 font-medium">Mode Panitia (Hanya Baca)</span>
+                  <span className="text-slate-600 font-medium">
+                    {panitiaHasEditableMapels
+                      ? 'Mode Panitia (Edit Mapel Diampu · Pantau Lainnya)'
+                      : 'Mode Panitia (Hanya Baca)'}
+                  </span>
                 ) : leger.can_edit_all_rt_rph ? (
                   <span className="text-teal-700 font-semibold">
                     {user.role === 'admin'
@@ -235,13 +256,13 @@ export function LegerRemidiView({user, initialKelas}: Props) {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto shrink-0">
           {kelasList.length > 0 && (
             <select
               value={selectedKelas}
               onChange={(e) => setSelectedKelas(e.target.value)}
               aria-label="Pilih Kelas"
-              className="min-h-[40px] sm:min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700"
+              className="flex-1 sm:flex-none min-h-[40px] sm:min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700"
             >
               {kelasList.map((k) => (
                 <option key={k.id} value={k.nama}>
@@ -252,11 +273,23 @@ export function LegerRemidiView({user, initialKelas}: Props) {
             </select>
           )}
 
+          {canSendClassWa && (
+            <button
+              type="button"
+              disabled={!leger}
+              onClick={() => setShowShareWahaModal(true)}
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[44px] px-3 sm:px-3.5 rounded-xl border border-teal-700 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs sm:text-sm font-semibold disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ImageIcon className="w-4 h-4" />
+              <span>Share WA</span>
+            </button>
+          )}
+
           <button
             type="button"
             disabled={!leger || leger.students.length === 0}
             onClick={handleExportExcel}
-            className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[44px] px-3.5 sm:px-4 rounded-xl bg-teal-700 text-white text-xs sm:text-sm font-semibold hover:bg-teal-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[44px] px-3.5 sm:px-4 rounded-xl bg-teal-700 text-white text-xs sm:text-sm font-semibold hover:bg-teal-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-4 h-4" />
             <span>Ekspor Excel</span>
@@ -266,11 +299,11 @@ export function LegerRemidiView({user, initialKelas}: Props) {
 
       {/* Sub-view Switcher */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
+        <div className="w-full sm:w-auto grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
           <button
             type="button"
             onClick={() => setSubTab('leger')}
-            className={`min-h-[36px] sm:min-h-[38px] px-3.5 sm:px-4 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+            className={`min-h-[36px] sm:min-h-[38px] px-3 sm:px-4 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
               subTab === 'leger'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -281,7 +314,7 @@ export function LegerRemidiView({user, initialKelas}: Props) {
           <button
             type="button"
             onClick={() => setSubTab('remidi')}
-            className={`min-h-[36px] sm:min-h-[38px] px-3.5 sm:px-4 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+            className={`min-h-[36px] sm:min-h-[38px] px-3 sm:px-4 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
               subTab === 'remidi'
                 ? 'bg-white text-slate-900 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -399,7 +432,7 @@ export function LegerRemidiView({user, initialKelas}: Props) {
               value={filterRemidiMapel}
               onChange={(e) => setFilterRemidiMapel(e.target.value)}
               aria-label="Filter Mata Pelajaran Remidi"
-              className="min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-700"
+              className="w-full sm:w-auto min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-700"
             >
               <option value="">Semua Mata Pelajaran</option>
               {leger.mapel_list.map((m) => (
@@ -576,7 +609,7 @@ export function LegerRemidiView({user, initialKelas}: Props) {
               ) : (
                 <p className="text-[11px] sm:text-xs text-slate-500 text-center">
                   {user.role === 'panitia'
-                    ? 'Peran Panitia bersifat hanya-baca.'
+                    ? 'Peran Panitia hanya dapat mengubah mapel yang Anda ampu saat input dibuka.'
                     : selectedCell.mapel.hanya_sas
                       ? `Mapel ini hanya menggunakan ${examCode} yang dikelola Admin.`
                       : leger?.pengaturan.input_dibuka
@@ -587,6 +620,19 @@ export function LegerRemidiView({user, initialKelas}: Props) {
             </form>
           </div>
         </div>
+      )}
+
+      {canSendClassWa && (
+        <WaliWahaModal
+          open={showShareWahaModal}
+          initialMode="image"
+          initialImageTemplate={subTab === 'remidi' ? 'remidi' : 'kelengkapan'}
+          kelas={effectiveKelasForWa}
+          user={user}
+          pengaturan={effectivePengaturan}
+          remidiItems={remidiList}
+          onClose={() => setShowShareWahaModal(false)}
+        />
       )}
     </div>
   );

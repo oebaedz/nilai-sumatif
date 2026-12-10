@@ -1,10 +1,14 @@
 import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Award,
   BookOpenCheck,
   Building2,
   Check,
   EyeOff,
   FileText,
+  GripVertical,
   ImagePlus,
   KeyRound,
   Lock,
@@ -14,6 +18,8 @@ import {
   RotateCcw,
   Save,
   Search,
+  SlidersHorizontal,
+  Sparkles,
   Trash2,
   Unlock,
   UserPlus,
@@ -33,6 +39,7 @@ import type {
   UserRole,
 } from '../types';
 import {AdminImportPanel} from './AdminImportPanel';
+import {AdminProgramPanel} from './AdminProgramPanel';
 import {AdminWahaPanel} from './AdminWahaPanel';
 import {useToast} from './ToastProvider';
 
@@ -43,7 +50,15 @@ interface Props {
   onPengaturanChanged: (next: PengaturanData) => void;
 }
 
-type AdminSubTab = 'siswa' | 'kelas_mapel' | 'akun' | 'pemetaan' | 'waha' | 'profil';
+type AdminSubTab = 'siswa' | 'kelas_mapel' | 'program' | 'akun' | 'pemetaan' | 'waha' | 'profil';
+type AdminGroupTab = 'akademik' | 'program' | 'guru' | 'pengaturan';
+
+function getAdminGroupForTab(subTab: AdminSubTab): AdminGroupTab {
+  if (subTab === 'siswa' || subTab === 'kelas_mapel') return 'akademik';
+  if (subTab === 'program') return 'program';
+  if (subTab === 'akun' || subTab === 'pemetaan') return 'guru';
+  return 'pengaturan';
+}
 
 async function resizeImageToPngDataUrl(file: File, maxDim = 192): Promise<string> {
   const objectUrl = URL.createObjectURL(file);
@@ -99,6 +114,8 @@ export function AdminHubView({
         ?.siswa ?? []
   );
   const [identitasMigrationRequired, setIdentitasMigrationRequired] = useState(false);
+  const [mapelMigrationRequired, setMapelMigrationRequired] = useState(false);
+  const [profileMigrationRequired, setProfileMigrationRequired] = useState(false);
 
   // School, App Branding & Rapor A4 Settings state
   const [namaApp, setNamaApp] = useState(pengaturan.nama_app || 'Nilai Sumatif');
@@ -118,6 +135,7 @@ export function AdminHubView({
   );
   const [nipKepsek, setNipKepsek] = useState(pengaturan.nip_kepsek || '');
   const [savingProfil, setSavingProfil] = useState(false);
+  const [togglingSwitch, setTogglingSwitch] = useState<string | null>(null);
 
   // Siswa Tab state
   const [siswaFilterKelas, setSiswaFilterKelas] = useState('');
@@ -129,6 +147,7 @@ export function AdminHubView({
   const [editingSiswaId, setEditingSiswaId] = useState<string | null>(null);
   const [editSiswaNama, setEditSiswaNama] = useState('');
   const [editSiswaKelas, setEditSiswaKelas] = useState('');
+  const [editSiswaNisn, setEditSiswaNisn] = useState('');
   const [confirmDeleteSiswaId, setConfirmDeleteSiswaId] = useState<string | null>(null);
   const [identitasModalSiswa, setIdentitasModalSiswa] = useState<SiswaIdentitas | null>(null);
   const [identitasForm, setIdentitasForm] = useState({
@@ -153,31 +172,38 @@ export function AdminHubView({
 
   // Dynamic Kelas Form & Edit
   const [newKelasNama, setNewKelasNama] = useState('');
-  const [newKelasUrutan, setNewKelasUrutan] = useState('1');
   const [editingKelasId, setEditingKelasId] = useState<string | null>(null);
   const [editKelasNama, setEditKelasNama] = useState('');
-  const [editKelasUrutan, setEditKelasUrutan] = useState('1');
   const [confirmDeleteKelasId, setConfirmDeleteKelasId] = useState<string | null>(null);
+  const [reorderingKelas, setReorderingKelas] = useState(false);
+  const [dragKelasId, setDragKelasId] = useState<string | null>(null);
+  const [dragOverKelasId, setDragOverKelasId] = useState<string | null>(null);
 
   // Dynamic Mapel Form & Edit
   const [newMapelNama, setNewMapelNama] = useState('');
+  const [newMapelNamaRapor, setNewMapelNamaRapor] = useState('');
   const [newMapelKkm, setNewMapelKkm] = useState('75');
   const [newMapelHanyaSas, setNewMapelHanyaSas] = useState(false);
   const [editingMapelId, setEditingMapelId] = useState<string | null>(null);
   const [editMapelNama, setEditMapelNama] = useState('');
-  const [editMapelUrutan, setEditMapelUrutan] = useState('1');
+  const [editMapelNamaRapor, setEditMapelNamaRapor] = useState('');
   const [editMapelKkm, setEditMapelKkm] = useState('75');
   const [editMapelHanyaSas, setEditMapelHanyaSas] = useState(false);
   const [confirmDeleteMapelId, setConfirmDeleteMapelId] = useState<string | null>(null);
+  const [reorderingMapel, setReorderingMapel] = useState(false);
+  const [dragMapelId, setDragMapelId] = useState<string | null>(null);
+  const [dragOverMapelId, setDragOverMapelId] = useState<string | null>(null);
 
   // New Profile Form & Edit
   const [newGuruNama, setNewGuruNama] = useState('');
+  const [newGuruNip, setNewGuruNip] = useState('');
   const [newGuruWa, setNewGuruWa] = useState('');
   const [newGuruPin, setNewGuruPin] = useState('');
   const [newGuruRole, setNewGuruRole] = useState<UserRole>('guru');
   const [newGuruWali, setNewGuruWali] = useState('');
   const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
   const [editProfileNama, setEditProfileNama] = useState('');
+  const [editProfileNip, setEditProfileNip] = useState('');
   const [editProfileRole, setEditProfileRole] = useState<UserRole>('guru');
   const [editProfileWali, setEditProfileWali] = useState('');
   const [editProfileWa, setEditProfileWa] = useState('');
@@ -224,14 +250,23 @@ export function AdminHubView({
             force,
             onRevalidated: (fresh) => setKelasList(fresh.kelas),
           }),
-          apiFetchCached<{mapel: MapelItem[]}>('/api/admin/mapel', {
+          apiFetchCached<{mapel: MapelItem[]; migration_required?: boolean}>('/api/admin/mapel', {
             force,
-            onRevalidated: (fresh) => setMapelList(fresh.mapel),
+            onRevalidated: (fresh) => {
+              setMapelList(fresh.mapel);
+              setMapelMigrationRequired(Boolean(fresh.migration_required));
+            },
           }),
-          apiFetchCached<{profiles: ProfilePublic[]}>('/api/admin/profiles', {
-            force,
-            onRevalidated: (fresh) => setProfiles(fresh.profiles),
-          }),
+          apiFetchCached<{profiles: ProfilePublic[]; migration_required?: boolean}>(
+            '/api/admin/profiles',
+            {
+              force,
+              onRevalidated: (fresh) => {
+                setProfiles(fresh.profiles);
+                setProfileMigrationRequired(Boolean(fresh.migration_required));
+              },
+            }
+          ),
           apiFetchCached<{mappings: GuruMapelMapping[]}>('/api/admin/mappings', {
             force,
             onRevalidated: (fresh) => setMappings(fresh.mappings),
@@ -249,7 +284,9 @@ export function AdminHubView({
         ]);
         setKelasList(kRes.kelas);
         setMapelList(mRes.mapel);
+        setMapelMigrationRequired(Boolean(mRes.migration_required));
         setProfiles(pRes.profiles);
+        setProfileMigrationRequired(Boolean(pRes.migration_required));
         setMappings(mapRes.mappings);
         setSiswaList(sRes.siswa);
         setIdentitasMigrationRequired(Boolean(sRes.migration_required));
@@ -265,9 +302,9 @@ export function AdminHubView({
           const mapelIdVal = firstActiveMapel.id;
           setMapMapelId((prev) => prev || mapelIdVal);
         }
-        if (pRes.profiles.length > 0) {
-          const firstProfileId = pRes.profiles[0].id;
-          setMapGuruId((prev) => prev || firstProfileId);
+        const firstActiveProfile = pRes.profiles.find((p) => p.aktif) || pRes.profiles[0];
+        if (firstActiveProfile) {
+          setMapGuruId((prev) => prev || firstActiveProfile.id);
         }
       } catch (err) {
         toast.error(err instanceof Error ? err.message : 'Gagal memuat data admin.');
@@ -321,7 +358,8 @@ export function AdminHubView({
   }, [mappings, mappingSearch, mappingFilterKelas]);
 
   const handleToggleInput = async () => {
-    if (readOnly) return;
+    if (readOnly || togglingSwitch) return;
+    setTogglingSwitch('input_dibuka');
     try {
       const res = await apiFetch<{pengaturan: PengaturanData}>('/api/admin/pengaturan', {
         method: 'PATCH',
@@ -335,12 +373,37 @@ export function AdminHubView({
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Gagal mengubah status input.');
+    } finally {
+      setTogglingSwitch(null);
+    }
+  };
+
+  const handleToggleCpTp = async () => {
+    if (readOnly || togglingSwitch) return;
+    const nextValue = !(pengaturan.input_cp_tp_dibuka ?? true);
+    setTogglingSwitch('input_cp_tp_dibuka');
+    try {
+      const res = await apiFetch<{pengaturan: PengaturanData}>('/api/admin/pengaturan', {
+        method: 'PATCH',
+        body: JSON.stringify({input_cp_tp_dibuka: nextValue}),
+      });
+      onPengaturanChanged(res.pengaturan);
+      toast.success(
+        res.pengaturan.input_cp_tp_dibuka
+          ? 'Menu CP/TP & Capaian Kompetensi sekarang DIAKTIFKAN untuk Guru & Wali Kelas.'
+          : 'Menu CP/TP & Capaian Kompetensi sekarang DISEMBUNYIKAN dari Guru & Wali Kelas.'
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Gagal mengubah status input CP/TP.');
+    } finally {
+      setTogglingSwitch(null);
     }
   };
 
   const handleToggleMenuRapor = async () => {
-    if (readOnly) return;
+    if (readOnly || togglingSwitch) return;
     const nextValue = !Boolean(pengaturan.menu_rapor_aktif);
+    setTogglingSwitch('menu_rapor_aktif');
     try {
       const res = await apiFetch<{pengaturan: PengaturanData}>('/api/admin/pengaturan', {
         method: 'PATCH',
@@ -354,6 +417,30 @@ export function AdminHubView({
       );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Gagal mengubah status menu rapor.');
+    } finally {
+      setTogglingSwitch(null);
+    }
+  };
+
+  const handleToggleTemplateMassal = async () => {
+    if (readOnly || togglingSwitch) return;
+    const nextValue = !Boolean(pengaturan.template_massal_aktif);
+    setTogglingSwitch('template_massal_aktif');
+    try {
+      const res = await apiFetch<{pengaturan: PengaturanData}>('/api/admin/pengaturan', {
+        method: 'PATCH',
+        body: JSON.stringify({template_massal_aktif: nextValue}),
+      });
+      onPengaturanChanged(res.pengaturan);
+      toast.success(
+        res.pengaturan.template_massal_aktif
+          ? 'Bantuan Template / Set Default Massal sekarang DIAKTIFKAN untuk Wali Kelas & Guru.'
+          : 'Bantuan Template Massal sekarang DINONAKTIFKAN agar pengisian lebih objektif per siswa.'
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Gagal mengubah status template massal.');
+    } finally {
+      setTogglingSwitch(null);
     }
   };
 
@@ -478,7 +565,11 @@ export function AdminHubView({
     try {
       await apiFetch(`/api/admin/siswa/${id}`, {
         method: 'PATCH',
-        body: JSON.stringify({nama: editSiswaNama.trim(), kelas: editSiswaKelas.trim()}),
+        body: JSON.stringify({
+          nama: editSiswaNama.trim(),
+          kelas: editSiswaKelas.trim(),
+          nisn: editSiswaNisn.trim(),
+        }),
       });
       setEditingSiswaId(null);
       await loadAll();
@@ -532,7 +623,7 @@ export function AdminHubView({
     try {
       await apiFetch('/api/admin/kelas', {
         method: 'POST',
-        body: JSON.stringify({nama: newKelasNama.trim(), urutan: Number(newKelasUrutan) || 10}),
+        body: JSON.stringify({nama: newKelasNama.trim(), urutan: activeKelasList.length + 1}),
       });
       setNewKelasNama('');
       await loadAll();
@@ -547,10 +638,7 @@ export function AdminHubView({
     try {
       await apiFetch(`/api/admin/kelas/${id}`, {
         method: 'PATCH',
-        body: JSON.stringify({
-          nama: editKelasNama.trim(),
-          urutan: Number(editKelasUrutan) || 1,
-        }),
+        body: JSON.stringify({nama: editKelasNama.trim()}),
       });
       setEditingKelasId(null);
       await loadAll();
@@ -558,6 +646,48 @@ export function AdminHubView({
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Gagal mengubah kelas.');
     }
+  };
+
+  const commitReorderKelas = async (nextActive: KelasItem[]) => {
+    if (readOnly || nextActive.length < 2) return;
+    const prevList = kelasList;
+    const normalized = nextActive.map((item, idx) => ({...item, urutan: idx + 1}));
+    setKelasList([...normalized, ...archivedKelasList]);
+    setReorderingKelas(true);
+    try {
+      await apiFetch('/api/admin/kelas/reorder', {
+        method: 'POST',
+        body: JSON.stringify({ordered_ids: normalized.map((item) => item.id)}),
+      });
+    } catch (err) {
+      setKelasList(prevList);
+      toast.error(err instanceof Error ? err.message : 'Gagal mengubah urutan kelas.');
+    } finally {
+      setReorderingKelas(false);
+    }
+  };
+
+  const handleMoveKelas = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= activeKelasList.length || reorderingKelas) return;
+    const next = [...activeKelasList];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    void commitReorderKelas(next);
+  };
+
+  const handleDropKelas = (targetId: string) => {
+    const sourceId = dragKelasId;
+    setDragKelasId(null);
+    setDragOverKelasId(null);
+    if (!sourceId || sourceId === targetId || reorderingKelas) return;
+    const fromIdx = activeKelasList.findIndex((k) => k.id === sourceId);
+    const toIdx = activeKelasList.findIndex((k) => k.id === targetId);
+    if (fromIdx < 0 || toIdx < 0) return;
+    const next = [...activeKelasList];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    void commitReorderKelas(next);
   };
 
   const handleDeleteKelas = async (id: string, nama: string) => {
@@ -595,12 +725,14 @@ export function AdminHubView({
         method: 'POST',
         body: JSON.stringify({
           nama: newMapelNama.trim(),
+          nama_rapor: newMapelNamaRapor.trim(),
           kkm: Number(newMapelKkm) || 75,
           hanya_sas: newMapelHanyaSas,
           urutan: activeMapelList.length + 1,
         }),
       });
       setNewMapelNama('');
+      setNewMapelNamaRapor('');
       setNewMapelHanyaSas(false);
       await loadAll();
       toast.success('Mata pelajaran berhasil disimpan.');
@@ -621,7 +753,7 @@ export function AdminHubView({
         method: 'PATCH',
         body: JSON.stringify({
           nama: editMapelNama.trim(),
-          urutan: Number(editMapelUrutan) || 1,
+          nama_rapor: editMapelNamaRapor.trim(),
           kkm: kkmNum,
           hanya_sas: editMapelHanyaSas,
         }),
@@ -632,6 +764,48 @@ export function AdminHubView({
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Gagal memperbarui mapel.');
     }
+  };
+
+  const commitReorderMapel = async (nextActive: MapelItem[]) => {
+    if (readOnly || nextActive.length < 2) return;
+    const prevList = mapelList;
+    const normalized = nextActive.map((item, idx) => ({...item, urutan: idx + 1}));
+    setMapelList([...normalized, ...archivedMapelList]);
+    setReorderingMapel(true);
+    try {
+      await apiFetch('/api/admin/mapel/reorder', {
+        method: 'POST',
+        body: JSON.stringify({ordered_ids: normalized.map((item) => item.id)}),
+      });
+    } catch (err) {
+      setMapelList(prevList);
+      toast.error(err instanceof Error ? err.message : 'Gagal mengubah urutan mata pelajaran.');
+    } finally {
+      setReorderingMapel(false);
+    }
+  };
+
+  const handleMoveMapel = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= activeMapelList.length || reorderingMapel) return;
+    const next = [...activeMapelList];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    void commitReorderMapel(next);
+  };
+
+  const handleDropMapel = (targetId: string) => {
+    const sourceId = dragMapelId;
+    setDragMapelId(null);
+    setDragOverMapelId(null);
+    if (!sourceId || sourceId === targetId || reorderingMapel) return;
+    const fromIdx = activeMapelList.findIndex((m) => m.id === sourceId);
+    const toIdx = activeMapelList.findIndex((m) => m.id === targetId);
+    if (fromIdx < 0 || toIdx < 0) return;
+    const next = [...activeMapelList];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    void commitReorderMapel(next);
   };
 
   const handleUpdateKkm = async (mapelId: string, nextKkm: number) => {
@@ -697,6 +871,7 @@ export function AdminHubView({
         method: 'POST',
         body: JSON.stringify({
           nama: newGuruNama.trim(),
+          nip: newGuruNip.trim(),
           nomor_wa: newGuruWa.trim(),
           pin: newGuruPin.trim(),
           role: newGuruRole,
@@ -704,6 +879,7 @@ export function AdminHubView({
         }),
       });
       setNewGuruNama('');
+      setNewGuruNip('');
       setNewGuruWa('');
       setNewGuruPin('');
       setNewGuruWali('');
@@ -721,6 +897,7 @@ export function AdminHubView({
         method: 'PATCH',
         body: JSON.stringify({
           nama: editProfileNama.trim(),
+          nip: editProfileNip.trim(),
           role: editProfileRole,
           kelas_wali: editProfileWali || null,
           nomor_wa: editProfileWa.trim(),
@@ -848,77 +1025,49 @@ export function AdminHubView({
 
   return (
     <div className="space-y-4 sm:space-y-5">
-      {/* Control Banner: Buka/Tutup Input & Saklar Menu Rapor */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div>
-          <div className="text-[11px] sm:text-xs font-medium text-teal-700">
-            {readOnly ? 'Mode Panitia (Hanya Baca)' : 'Panel Pengelola Kurikulum'}
-          </div>
-          <h1 className="mt-0.5 font-display text-base sm:text-2xl font-bold text-slate-900">
-            Administrasi {pengaturan.nama_app || 'Nilai Sumatif'}
-          </h1>
-          <p className="mt-1 text-[11px] sm:text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span>
-              {pengaturan.input_dibuka
-                ? 'Input Guru: DIBUKA (guru isi RT & RPH)'
-                : 'Input Guru: DITUTUP (mode wali kelas)'}
-            </span>
-            <span aria-hidden="true" className="text-slate-300">·</span>
-            <span>
-              {pengaturan.menu_rapor_aktif
-                ? 'Menu Rapor: AKTIF'
-                : 'Menu Rapor: NONAKTIF (fokus input nilai)'}
-            </span>
-          </p>
+      {/* Header Banner: Administrasi & Ringkasan Status */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5">
+        <div className="text-[11px] sm:text-xs font-medium text-teal-700">
+          {readOnly ? 'Mode Panitia (Hanya Baca)' : 'Panel Pengelola Kurikulum'}
         </div>
-
-        {!readOnly && (
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleToggleMenuRapor}
-              className={`inline-flex items-center justify-center gap-2 min-h-[42px] sm:min-h-[46px] px-4 rounded-xl text-xs sm:text-sm font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                pengaturan.menu_rapor_aktif
-                  ? 'border-teal-700 bg-teal-50 text-teal-900 hover:bg-teal-100'
-                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
+        <h1 className="mt-0.5 font-display text-base sm:text-2xl font-bold text-slate-900">
+          Administrasi {pengaturan.nama_app || 'Nilai Sumatif'}
+        </h1>
+        <p className="mt-1 text-[11px] sm:text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span>
+            Input Nilai:{' '}
+            <strong className={pengaturan.input_dibuka ? 'text-teal-700' : 'text-amber-700'}>
+              {pengaturan.input_dibuka ? 'DIBUKA' : 'DITUTUP (Mode Wali)'}
+            </strong>
+          </span>
+          <span aria-hidden="true" className="text-slate-300">·</span>
+          <span>
+            Menu CP/TP:{' '}
+            <strong
+              className={
+                (pengaturan.input_cp_tp_dibuka ?? true) ? 'text-teal-700' : 'text-slate-700'
+              }
             >
-              {pengaturan.menu_rapor_aktif ? (
-                <>
-                  <EyeOff className="w-4 h-4" />
-                  <span>Nonaktifkan Menu Rapor</span>
-                </>
-              ) : (
-                <>
-                  <Award className="w-4 h-4 text-teal-700" />
-                  <span>Aktifkan Menu Rapor</span>
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleToggleInput}
-              className={`inline-flex items-center justify-center gap-2 min-h-[42px] sm:min-h-[46px] px-4 sm:px-5 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                pengaturan.input_dibuka
-                  ? 'bg-amber-600 text-white hover:bg-amber-700'
-                  : 'bg-teal-700 text-white hover:bg-teal-800'
-              }`}
+              {(pengaturan.input_cp_tp_dibuka ?? true) ? 'AKTIF' : 'TERSEMBUNYI'}
+            </strong>
+          </span>
+          <span aria-hidden="true" className="text-slate-300">·</span>
+          <span>
+            Menu Rapor:{' '}
+            <strong className={pengaturan.menu_rapor_aktif ? 'text-teal-700' : 'text-slate-700'}>
+              {pengaturan.menu_rapor_aktif ? 'AKTIF' : 'NONAKTIF'}
+            </strong>
+          </span>
+          <span aria-hidden="true" className="text-slate-300">·</span>
+          <span>
+            Template Massal:{' '}
+            <strong
+              className={pengaturan.template_massal_aktif ? 'text-teal-700' : 'text-slate-700'}
             >
-              {pengaturan.input_dibuka ? (
-                <>
-                  <Lock className="w-4 h-4" />
-                  <span>Tutup Input Nilai</span>
-                </>
-              ) : (
-                <>
-                  <LockOpen className="w-4 h-4" />
-                  <span>Buka Input Nilai</span>
-                </>
-              )}
-            </button>
-          </div>
-        )}
+              {pengaturan.template_massal_aktif ? 'AKTIF' : 'NONAKTIF'}
+            </strong>
+          </span>
+        </p>
       </div>
 
       {readOnly && (
@@ -927,37 +1076,86 @@ export function AdminHubView({
         </div>
       )}
 
-      {/* Sub-Tabs */}
-      <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
-        {(
-          [
+      {/* Grouped Sub-Tabs (4 Primary Groups + Nested Sub-Tabs) */}
+      {(() => {
+        const activeGroup = getAdminGroupForTab(tab);
+        const groups: Array<{id: AdminGroupTab; label: string; defaultTab: AdminSubTab}> = [
+          {id: 'akademik', label: 'Master Akademik', defaultTab: 'siswa'},
+          {id: 'program', label: 'Program Unggulan', defaultTab: 'program'},
+          {id: 'guru', label: 'Guru & Pemetaan', defaultTab: 'akun'},
+          {id: 'pengaturan', label: 'Pengaturan & WAHA', defaultTab: 'profil'},
+        ];
+        const nestedByGroup: Partial<
+          Record<AdminGroupTab, Array<{id: AdminSubTab; label: string}>>
+        > = {
+          akademik: [
             {id: 'siswa', label: `Data Siswa (${activeSiswaCount})`},
             {id: 'kelas_mapel', label: 'Kelas & Mapel'},
-            {id: 'akun', label: 'Akun Guru'},
-            {id: 'pemetaan', label: 'Pemetaan Guru'},
+          ],
+          guru: [
+            {id: 'akun', label: `Akun Guru (${profiles.length})`},
+            {id: 'pemetaan', label: `Pemetaan Guru (${mappings.length})`},
+          ],
+          pengaturan: [
+            {id: 'profil', label: 'Setting & Profil Sekolah'},
             {id: 'waha', label: 'WhatsApp WAHA'},
-            {id: 'profil', label: 'Profil Sekolah'},
-          ] as const
-        ).map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            className={`min-h-[36px] sm:min-h-[40px] px-3 sm:px-4 rounded-lg text-[11px] sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-              tab === t.id
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+          ],
+        };
+        const nestedTabs = nestedByGroup[activeGroup];
+
+        return (
+          <div className="flex flex-col items-start gap-2">
+            <div className="grid grid-cols-2 sm:inline-flex sm:flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-xl w-full sm:w-auto">
+              {groups.map((g) => {
+                const active = activeGroup === g.id;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => {
+                      if (!active) setTab(g.defaultTab);
+                    }}
+                    className={`min-h-[38px] sm:min-h-[40px] px-2.5 sm:px-4 rounded-lg text-[11px] sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'bg-white text-teal-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {g.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {nestedTabs && (
+              <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl w-full sm:w-auto">
+                {nestedTabs.map((t) => {
+                  const active = tab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setTab(t.id)}
+                      className={`min-h-[36px] px-2.5 sm:px-3.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        active
+                          ? 'bg-teal-700 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {tab === 'siswa' && (
         <div className="space-y-4">
           {!readOnly && (
-            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl">
+            <div className="flex overflow-x-auto sm:inline-flex sm:flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl max-w-full">
               {(
                 [
                   {id: 'manual', label: 'Input Manual'},
@@ -969,7 +1167,7 @@ export function AdminHubView({
                   key={m.id}
                   type="button"
                   onClick={() => setSiswaMode(m.id)}
-                  className={`min-h-[34px] px-3 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`min-h-[34px] px-3 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     siswaMode === m.id
                       ? 'bg-teal-700 text-white shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -1059,12 +1257,12 @@ export function AdminHubView({
                       className="w-full min-h-[38px] pl-9 pr-3 rounded-xl border border-slate-300 text-xs sm:text-sm"
                     />
                   </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                 <select
                   value={siswaFilterKelas}
                   onChange={(e) => setSiswaFilterKelas(e.target.value)}
                   aria-label="Filter kelas siswa"
-                  className="min-h-[38px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white font-medium"
+                  className="flex-1 sm:flex-none min-h-[38px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white font-medium"
                 >
                   <option value="">
                     Semua Kelas ({showArchivedSiswa ? siswaList.length : activeSiswaCount})
@@ -1090,7 +1288,7 @@ export function AdminHubView({
                       : `Tampilkan Arsip (${archivedSiswaCount})`}
                   </button>
                 )}
-                <span className="text-[11px] sm:text-xs font-mono text-slate-500 tabular-nums">
+                <span className="text-[11px] sm:text-xs font-mono text-slate-500 tabular-nums ml-auto sm:ml-0">
                   {filteredSiswa.length} siswa
                 </span>
               </div>
@@ -1109,7 +1307,7 @@ export function AdminHubView({
                   return (
                     <div
                       key={s.id}
-                      className={`px-3.5 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm ${
+                      className={`px-3.5 sm:px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs sm:text-sm ${
                         isArchived ? 'bg-amber-50/40' : ''
                       }`}
                     >
@@ -1119,7 +1317,15 @@ export function AdminHubView({
                             type="text"
                             value={editSiswaNama}
                             onChange={(e) => setEditSiswaNama(e.target.value)}
+                            placeholder="Nama lengkap siswa"
                             className="flex-1 min-w-[160px] min-h-[36px] px-2.5 rounded-lg border border-teal-600 text-xs sm:text-sm"
+                          />
+                          <input
+                            type="text"
+                            value={editSiswaNisn}
+                            onChange={(e) => setEditSiswaNisn(e.target.value)}
+                            placeholder="NISN (opsional)"
+                            className="w-32 min-h-[36px] px-2.5 rounded-lg border border-slate-300 text-xs sm:text-sm font-mono"
                           />
                           <select
                             value={editSiswaKelas}
@@ -1175,7 +1381,7 @@ export function AdminHubView({
                               </span>
                             )}
                           </div>
-                          <div className="flex items-center gap-1 shrink-0">
+                          <div className="flex items-center justify-end gap-1 w-full sm:w-auto shrink-0">
                             {!isArchived && (
                               <button
                                 type="button"
@@ -1210,6 +1416,7 @@ export function AdminHubView({
                                         setEditingSiswaId(s.id);
                                         setEditSiswaNama(s.nama);
                                         setEditSiswaKelas(s.kelas);
+                                        setEditSiswaNisn(s.nisn || '');
                                       }}
                                       className="min-h-[34px] min-w-[34px] rounded-lg text-slate-500 hover:text-teal-700 hover:bg-teal-50 flex items-center justify-center cursor-pointer"
                                       aria-label={`Edit siswa ${s.nama}`}
@@ -1261,24 +1468,304 @@ export function AdminHubView({
         </div>
       )}
 
-      {tab === 'waha' && <AdminWahaPanel pengaturan={pengaturan} readOnly={readOnly} />}
+      {tab === 'program' && (
+        <AdminProgramPanel
+          pengaturan={pengaturan}
+          readOnly={readOnly}
+          activeKelasList={activeKelasList}
+          activeMapelList={activeMapelList}
+          allSiswa={siswaList}
+          profiles={profiles}
+          onPengaturanChanged={onPengaturanChanged}
+          onDataChanged={() => void loadAll()}
+        />
+      )}
+
+      {tab === 'waha' && (
+        <AdminWahaPanel
+          pengaturan={pengaturan}
+          activeKelasList={activeKelasList}
+          readOnly={readOnly}
+          onPengaturanChanged={onPengaturanChanged}
+        />
+      )}
 
       {tab === 'profil' && (
-        <form
-          onSubmit={handleSaveProfil}
-          className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-5 max-w-3xl"
-        >
-          <div className="flex items-start gap-2.5">
-            <Building2 className="w-5 h-5 text-teal-700 shrink-0 mt-0.5" />
-            <div>
-              <h2 className="font-display text-sm sm:text-lg font-bold text-slate-900">
-                Profil Sekolah, Nama Aplikasi & Logo Tab
-              </h2>
-              <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5">
-                Perubahan langsung tampil pada bilah aplikasi, nama kolom nilai ujian, halaman login, dan ikon tab browser.
-              </p>
+        <div className="space-y-4 sm:space-y-5 max-w-3xl">
+          {/* Saklar Kontrol Akses & Fitur */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4">
+            <div className="flex items-start gap-2.5">
+              <SlidersHorizontal className="w-5 h-5 text-teal-700 shrink-0 mt-0.5" />
+              <div>
+                <h2 className="font-display text-sm sm:text-lg font-bold text-slate-900">
+                  Saklar Kontrol Akses & Fitur
+                </h2>
+                <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5">
+                  Kelola periode pengisian nilai angka, input CP/TP, visibilitas menu rapor, serta bantuan template massal.
+                </p>
+              </div>
+            </div>
+
+            {pengaturan.cp_tp_migration_required && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] sm:text-xs text-amber-900 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div>
+                  Kolom <code className="font-mono font-semibold">input_cp_tp_dibuka</code> belum ada di tabel{' '}
+                  <code className="font-mono">smf_pengaturan</code>. Jalankan{' '}
+                  <code className="font-mono font-semibold">supabase/migrations/20261210_saklar_cp_tp.sql</code>{' '}
+                  di Supabase SQL Editor agar status saklar Input CP/TP dapat disimpan.
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* 1. Saklar Input Nilai */}
+              <div
+                className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 transition-colors ${
+                  pengaturan.input_dibuka
+                    ? 'border-teal-200 bg-teal-50/40'
+                    : 'border-amber-200 bg-amber-50/40'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-slate-900">
+                      {pengaturan.input_dibuka ? (
+                        <LockOpen className="w-4 h-4 text-teal-700 shrink-0" />
+                      ) : (
+                        <Lock className="w-4 h-4 text-amber-700 shrink-0" />
+                      )}
+                      <span>Input Nilai (RT & RPH)</span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-600 leading-relaxed">
+                      Jika ditutup, guru hanya baca dan wali kelas dapat melengkapi nilai kelasnya.
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide ${
+                      pengaturan.input_dibuka
+                        ? 'bg-teal-700 text-white'
+                        : 'bg-amber-600 text-white'
+                    }`}
+                  >
+                    {pengaturan.input_dibuka ? 'Dibuka' : 'Ditutup'}
+                  </span>
+                </div>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    disabled={togglingSwitch !== null}
+                    onClick={() => void handleToggleInput()}
+                    className={`w-full min-h-[38px] px-3 rounded-lg text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 ${
+                      pengaturan.input_dibuka
+                        ? 'bg-amber-600 text-white hover:bg-amber-700'
+                        : 'bg-teal-700 text-white hover:bg-teal-800'
+                    }`}
+                  >
+                    {pengaturan.input_dibuka ? (
+                      <>
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>Tutup Input Nilai</span>
+                      </>
+                    ) : (
+                      <>
+                        <LockOpen className="w-3.5 h-3.5" />
+                        <span>Buka Input Nilai</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              {/* 2. Saklar Menu Input CP/TP */}
+              {(() => {
+                const cpTpAktif = pengaturan.input_cp_tp_dibuka ?? true;
+                return (
+                  <div
+                    className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 transition-colors ${
+                      cpTpAktif
+                        ? 'border-teal-200 bg-teal-50/40'
+                        : 'border-slate-200 bg-slate-50/60'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-slate-900">
+                          {cpTpAktif ? (
+                            <BookOpenCheck className="w-4 h-4 text-teal-700 shrink-0" />
+                          ) : (
+                            <EyeOff className="w-4 h-4 text-slate-500 shrink-0" />
+                          )}
+                          <span>Menu Input CP/TP & Capaian</span>
+                        </div>
+                        <p className="mt-1 text-[11px] text-slate-600 leading-relaxed">
+                          Menampilkan tab TP &amp; Capaian Kompetensi untuk Guru &amp; Wali Kelas (Admin selalu akses).
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide ${
+                          cpTpAktif ? 'bg-teal-700 text-white' : 'bg-slate-500 text-white'
+                        }`}
+                      >
+                        {cpTpAktif ? 'Aktif' : 'Disembunyikan'}
+                      </span>
+                    </div>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        disabled={togglingSwitch !== null}
+                        onClick={() => void handleToggleCpTp()}
+                        className={`w-full min-h-[38px] px-3 rounded-lg text-xs font-semibold border transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 ${
+                          cpTpAktif
+                            ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                            : 'border-teal-700 bg-teal-700 text-white hover:bg-teal-800'
+                        }`}
+                      >
+                        {cpTpAktif ? (
+                          <>
+                            <EyeOff className="w-3.5 h-3.5" />
+                            <span>Sembunyikan Menu CP/TP</span>
+                          </>
+                        ) : (
+                          <>
+                            <BookOpenCheck className="w-3.5 h-3.5" />
+                            <span>Aktifkan Menu CP/TP</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* 3. Saklar Menu Data Rapor */}
+              <div
+                className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 transition-colors ${
+                  pengaturan.menu_rapor_aktif
+                    ? 'border-teal-200 bg-teal-50/40'
+                    : 'border-slate-200 bg-slate-50/60'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-slate-900">
+                      {pengaturan.menu_rapor_aktif ? (
+                        <Award className="w-4 h-4 text-teal-700 shrink-0" />
+                      ) : (
+                        <EyeOff className="w-4 h-4 text-slate-500 shrink-0" />
+                      )}
+                      <span>Menu Data Rapor</span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-600 leading-relaxed">
+                      Menampilkan menu Rapor untuk Wali Kelas & Panitia (Admin selalu dapat mengakses).
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide ${
+                      pengaturan.menu_rapor_aktif
+                        ? 'bg-teal-700 text-white'
+                        : 'bg-slate-500 text-white'
+                    }`}
+                  >
+                    {pengaturan.menu_rapor_aktif ? 'Aktif' : 'Nonaktif'}
+                  </span>
+                </div>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    disabled={togglingSwitch !== null}
+                    onClick={() => void handleToggleMenuRapor()}
+                    className={`w-full min-h-[38px] px-3 rounded-lg text-xs font-semibold border transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 ${
+                      pengaturan.menu_rapor_aktif
+                        ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                        : 'border-teal-700 bg-teal-700 text-white hover:bg-teal-800'
+                    }`}
+                  >
+                    {pengaturan.menu_rapor_aktif ? (
+                      <>
+                        <EyeOff className="w-3.5 h-3.5" />
+                        <span>Nonaktifkan Menu Rapor</span>
+                      </>
+                    ) : (
+                      <>
+                        <Award className="w-3.5 h-3.5" />
+                        <span>Aktifkan Menu Rapor</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              {/* 4. Saklar Template Massal */}
+              <div
+                className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 transition-colors ${
+                  pengaturan.template_massal_aktif
+                    ? 'border-teal-200 bg-teal-50/40'
+                    : 'border-slate-200 bg-slate-50/60'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-slate-900">
+                      <Sparkles
+                        className={`w-4 h-4 shrink-0 ${
+                          pengaturan.template_massal_aktif ? 'text-teal-700' : 'text-slate-500'
+                        }`}
+                      />
+                      <span>Bantuan Template Massal</span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-600 leading-relaxed">
+                      Menampilkan tombol isi massal otomatis untuk capaian kompetensi, KANVAS, dan rapor wali.
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide ${
+                      pengaturan.template_massal_aktif
+                        ? 'bg-teal-700 text-white'
+                        : 'bg-slate-500 text-white'
+                    }`}
+                  >
+                    {pengaturan.template_massal_aktif ? 'Aktif' : 'Nonaktif'}
+                  </span>
+                </div>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    disabled={togglingSwitch !== null}
+                    onClick={() => void handleToggleTemplateMassal()}
+                    className={`w-full min-h-[38px] px-3 rounded-lg text-xs font-semibold border transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 ${
+                      pengaturan.template_massal_aktif
+                        ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                        : 'border-teal-700 bg-teal-700 text-white hover:bg-teal-800'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>
+                      {pengaturan.template_massal_aktif
+                        ? 'Nonaktifkan Template Massal'
+                        : 'Aktifkan Template Massal'}
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
+
+          <form
+            onSubmit={handleSaveProfil}
+            className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-5"
+          >
+            <div className="flex items-start gap-2.5">
+              <Building2 className="w-5 h-5 text-teal-700 shrink-0 mt-0.5" />
+              <div>
+                <h2 className="font-display text-sm sm:text-lg font-bold text-slate-900">
+                  Profil Sekolah, Nama Aplikasi & Logo Tab
+                </h2>
+                <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5">
+                  Perubahan langsung tampil pada bilah aplikasi, nama kolom nilai ujian, halaman login, dan ikon tab browser.
+                </p>
+              </div>
+            </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
@@ -1562,13 +2049,14 @@ export function AdminHubView({
               <span>{savingProfil ? 'Menyimpan...' : 'Simpan Profil Sekolah'}</span>
             </button>
           )}
-        </form>
+          </form>
+        </div>
       )}
 
       {tab === 'kelas_mapel' && (
         <div className="space-y-4">
           {!readOnly && (
-            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl">
+            <div className="flex overflow-x-auto sm:inline-flex sm:flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl max-w-full">
               {(
                 [
                   {id: 'manual', label: 'Kelola Manual'},
@@ -1579,7 +2067,7 @@ export function AdminHubView({
                   key={m.id}
                   type="button"
                   onClick={() => setKelasMapelMode(m.id)}
-                  className={`min-h-[34px] px-3 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`min-h-[34px] px-3 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     kelasMapelMode === m.id
                       ? 'bg-teal-700 text-white shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -1625,18 +2113,11 @@ export function AdminHubView({
                   value={newKelasNama}
                   onChange={(e) => setNewKelasNama(e.target.value)}
                   placeholder="Nama kelas (mis. 7C)"
-                  className="flex-1 min-h-[40px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm"
-                />
-                <input
-                  type="number"
-                  value={newKelasUrutan}
-                  onChange={(e) => setNewKelasUrutan(e.target.value)}
-                  placeholder="Urut"
-                  className="w-14 min-h-[40px] px-2 rounded-xl border border-slate-300 text-xs sm:text-sm text-center font-mono"
+                  className="flex-1 min-w-0 min-h-[40px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm"
                 />
                 <button
                   type="submit"
-                  className="min-h-[40px] px-3 rounded-xl bg-teal-700 text-white text-xs sm:text-sm font-semibold hover:bg-teal-800 inline-flex items-center gap-1 cursor-pointer"
+                  className="shrink-0 min-h-[40px] px-3.5 rounded-xl bg-teal-700 text-white text-xs sm:text-sm font-semibold hover:bg-teal-800 inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Tambah</span>
@@ -1644,16 +2125,42 @@ export function AdminHubView({
               </form>
             )}
 
-            <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl">
+            <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
               {activeKelasList.length === 0 ? (
                 <div className="p-4 text-xs text-slate-500 text-center">Belum ada kelas aktif.</div>
               ) : (
-                activeKelasList.map((k) => {
+                activeKelasList.map((k, idx) => {
                   const isEditing = editingKelasId === k.id;
+                  const canDrag = !readOnly && !isEditing && activeKelasList.length > 1 && !reorderingKelas;
+                  const isDragTarget = dragOverKelasId === k.id && dragKelasId !== k.id;
                   return (
                     <div
                       key={k.id}
-                      className="px-3.5 py-2 flex items-center justify-between gap-2 text-xs sm:text-sm"
+                      draggable={canDrag}
+                      onDragStart={() => setDragKelasId(k.id)}
+                      onDragOver={(e) => {
+                        if (!canDrag || !dragKelasId) return;
+                        e.preventDefault();
+                        if (dragOverKelasId !== k.id) setDragOverKelasId(k.id);
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverKelasId === k.id) setDragOverKelasId(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        handleDropKelas(k.id);
+                      }}
+                      onDragEnd={() => {
+                        setDragKelasId(null);
+                        setDragOverKelasId(null);
+                      }}
+                      className={`px-3.5 py-2 flex items-center justify-between gap-2 text-xs sm:text-sm transition-colors ${
+                        dragKelasId === k.id
+                          ? 'opacity-50 bg-slate-50'
+                          : isDragTarget
+                            ? 'bg-teal-50/70 ring-1 ring-inset ring-teal-500'
+                            : 'bg-white'
+                      }`}
                     >
                       {isEditing ? (
                         <div className="flex-1 flex flex-wrap items-center gap-1.5">
@@ -1662,12 +2169,6 @@ export function AdminHubView({
                             value={editKelasNama}
                             onChange={(e) => setEditKelasNama(e.target.value)}
                             className="flex-1 min-w-[90px] min-h-[34px] px-2.5 rounded-lg border border-teal-600 text-xs sm:text-sm"
-                          />
-                          <input
-                            type="number"
-                            value={editKelasUrutan}
-                            onChange={(e) => setEditKelasUrutan(e.target.value)}
-                            className="w-14 min-h-[34px] px-2 rounded-lg border border-slate-300 text-xs font-mono text-center"
                           />
                           <button
                             type="button"
@@ -1686,23 +2187,54 @@ export function AdminHubView({
                         </div>
                       ) : (
                         <>
-                          <div>
-                            <span className="font-semibold text-slate-900">{k.nama}</span>
-                            <span className="ml-2 text-[11px] text-slate-400 font-mono">
-                              urutan #{k.urutan}
+                          <div className="flex items-center gap-2 min-w-0">
+                            {!readOnly && activeKelasList.length > 1 && (
+                              <span
+                                title="Seret untuk mengurutkan"
+                                className="text-slate-400 hover:text-slate-600 cursor-grab active:cursor-grabbing shrink-0 hidden sm:inline-flex"
+                              >
+                                <GripVertical className="w-4 h-4" />
+                              </span>
+                            )}
+                            <span className="font-mono text-[11px] text-slate-400 tabular-nums shrink-0">
+                              #{idx + 1}
                             </span>
+                            <span className="font-semibold text-slate-900 truncate">{k.nama}</span>
                           </div>
                           {!readOnly && (
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              {activeKelasList.length > 1 && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0 || reorderingKelas}
+                                    onClick={() => handleMoveKelas(idx, -1)}
+                                    aria-label={`Naikkan kelas ${k.nama}`}
+                                    title="Geser ke atas"
+                                    className="min-h-[34px] min-w-[30px] rounded-lg text-slate-400 hover:text-teal-700 hover:bg-teal-50 flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                                  >
+                                    <ArrowUp className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={idx === activeKelasList.length - 1 || reorderingKelas}
+                                    onClick={() => handleMoveKelas(idx, 1)}
+                                    aria-label={`Turunkan kelas ${k.nama}`}
+                                    title="Geser ke bawah"
+                                    className="min-h-[34px] min-w-[30px] rounded-lg text-slate-400 hover:text-teal-700 hover:bg-teal-50 flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                                  >
+                                    <ArrowDown className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => {
                                   setConfirmDeleteKelasId(null);
                                   setEditingKelasId(k.id);
                                   setEditKelasNama(k.nama);
-                                  setEditKelasUrutan(String(k.urutan));
                                 }}
-                                className="min-h-[34px] min-w-[34px] rounded-lg text-slate-500 hover:text-teal-700 hover:bg-teal-50 flex items-center justify-center cursor-pointer"
+                                className="min-h-[34px] min-w-[32px] rounded-lg text-slate-500 hover:text-teal-700 hover:bg-teal-50 flex items-center justify-center cursor-pointer"
                                 aria-label={`Edit kelas ${k.nama}`}
                               >
                                 <Pencil className="w-4 h-4" />
@@ -1728,7 +2260,7 @@ export function AdminHubView({
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteKelasId(k.id)}
-                                  className="min-h-[34px] min-w-[34px] rounded-lg text-slate-400 hover:text-red-700 hover:bg-red-50 flex items-center justify-center cursor-pointer"
+                                  className="min-h-[34px] min-w-[32px] rounded-lg text-slate-400 hover:text-red-700 hover:bg-red-50 flex items-center justify-center cursor-pointer"
                                   aria-label={`Hapus kelas ${k.nama}`}
                                 >
                                   <Trash2 className="w-4 h-4" />
@@ -1775,9 +2307,24 @@ export function AdminHubView({
 
           {/* Dynamic Mapel & KKM */}
           <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3.5">
-            <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
-              Mata Pelajaran & KKM Dinamis
-            </h2>
+            <div>
+              <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
+                Mata Pelajaran & KKM Dinamis
+              </h2>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Gunakan nama ringkas untuk tabel &amp; aplikasi, serta nama resmi untuk cetakan rapor A4.
+              </p>
+            </div>
+
+            {mapelMigrationRequired && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div>
+                  Kolom <code className="font-mono font-semibold">nama_rapor</code> belum tersedia di database. Jalankan{' '}
+                  <code className="font-mono font-semibold">supabase/migrations/20261210_mapel_nama_rapor.sql</code> di Supabase SQL Editor untuk mengaktifkan nama cetak rapor.
+                </div>
+              </div>
+            )}
 
             {!readOnly && (
               <form onSubmit={handleAddMapel} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
@@ -1786,19 +2333,29 @@ export function AdminHubView({
                   required
                   value={newMapelNama}
                   onChange={(e) => setNewMapelNama(e.target.value)}
-                  placeholder="Nama mata pelajaran"
+                  placeholder="Nama di aplikasi (mis. PAI)"
                   className="sm:col-span-5 min-h-[40px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm"
                 />
                 <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={newMapelKkm}
-                  onChange={(e) => setNewMapelKkm(e.target.value)}
-                  placeholder="KKM"
-                  className="sm:col-span-2 min-h-[40px] px-2 rounded-xl border border-slate-300 text-xs sm:text-sm text-center font-mono"
+                  type="text"
+                  value={newMapelNamaRapor}
+                  onChange={(e) => setNewMapelNamaRapor(e.target.value)}
+                  placeholder="Nama cetak rapor (opsional, mis. Pendidikan Agama Islam)"
+                  className="sm:col-span-7 min-h-[40px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm"
                 />
-                <label className="sm:col-span-3 flex items-center gap-2 px-3 min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700 cursor-pointer">
+                <div className="sm:col-span-3 flex items-center gap-2">
+                  <span className="text-xs font-medium text-slate-600 shrink-0">KKM</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={newMapelKkm}
+                    onChange={(e) => setNewMapelKkm(e.target.value)}
+                    placeholder="75"
+                    className="w-full min-h-[40px] px-2 rounded-xl border border-slate-300 text-xs sm:text-sm text-center font-mono"
+                  />
+                </div>
+                <label className="sm:col-span-5 flex items-center gap-2 px-3 min-h-[40px] rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={newMapelHanyaSas}
@@ -1809,23 +2366,50 @@ export function AdminHubView({
                 </label>
                 <button
                   type="submit"
-                  className="sm:col-span-2 min-h-[40px] px-3 rounded-xl bg-teal-700 text-white text-xs sm:text-sm font-semibold hover:bg-teal-800 cursor-pointer"
+                  className="sm:col-span-4 min-h-[40px] px-3 rounded-xl bg-teal-700 text-white text-xs sm:text-sm font-semibold hover:bg-teal-800 cursor-pointer"
                 >
-                  Tambah
+                  Tambah Mapel
                 </button>
               </form>
             )}
 
-            <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl">
+            <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
               {activeMapelList.length === 0 ? (
                 <div className="p-4 text-xs text-slate-500 text-center">Belum ada mapel aktif.</div>
               ) : (
-                activeMapelList.map((m) => {
+                activeMapelList.map((m, idx) => {
                   const isEditing = editingMapelId === m.id;
+                  const canDrag = !readOnly && !isEditing && activeMapelList.length > 1 && !reorderingMapel;
+                  const isDragTarget = dragOverMapelId === m.id && dragMapelId !== m.id;
+                  const namaRaporClean = (m.nama_rapor || '').trim();
                   return (
                     <div
                       key={m.id}
-                      className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs sm:text-sm"
+                      draggable={canDrag}
+                      onDragStart={() => setDragMapelId(m.id)}
+                      onDragOver={(e) => {
+                        if (!canDrag || !dragMapelId) return;
+                        e.preventDefault();
+                        if (dragOverMapelId !== m.id) setDragOverMapelId(m.id);
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverMapelId === m.id) setDragOverMapelId(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        handleDropMapel(m.id);
+                      }}
+                      onDragEnd={() => {
+                        setDragMapelId(null);
+                        setDragOverMapelId(null);
+                      }}
+                      className={`px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs sm:text-sm transition-colors ${
+                        dragMapelId === m.id
+                          ? 'opacity-50 bg-slate-50'
+                          : isDragTarget
+                            ? 'bg-teal-50/70 ring-1 ring-inset ring-teal-500'
+                            : 'bg-white'
+                      }`}
                     >
                       {isEditing ? (
                         <div className="w-full grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
@@ -1833,25 +2417,29 @@ export function AdminHubView({
                             type="text"
                             value={editMapelNama}
                             onChange={(e) => setEditMapelNama(e.target.value)}
-                            className="sm:col-span-4 min-h-[36px] px-2.5 rounded-lg border border-teal-600 text-xs sm:text-sm"
+                            placeholder="Nama di aplikasi"
+                            className="sm:col-span-5 min-h-[36px] px-2.5 rounded-lg border border-teal-600 text-xs sm:text-sm"
                           />
                           <input
-                            type="number"
-                            value={editMapelUrutan}
-                            onChange={(e) => setEditMapelUrutan(e.target.value)}
-                            title="Urutan"
-                            className="sm:col-span-2 min-h-[36px] px-2 rounded-lg border border-slate-300 text-xs font-mono text-center"
+                            type="text"
+                            value={editMapelNamaRapor}
+                            onChange={(e) => setEditMapelNamaRapor(e.target.value)}
+                            placeholder="Nama cetak rapor (kosongkan = sama dg nama app)"
+                            className="sm:col-span-7 min-h-[36px] px-2.5 rounded-lg border border-slate-300 text-xs sm:text-sm"
                           />
-                          <input
-                            type="number"
-                            min={0}
-                            max={100}
-                            value={editMapelKkm}
-                            onChange={(e) => setEditMapelKkm(e.target.value)}
-                            title="KKM"
-                            className="sm:col-span-2 min-h-[36px] px-2 rounded-lg border border-slate-300 text-xs font-mono text-center"
-                          />
-                          <label className="sm:col-span-2 flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                          <div className="sm:col-span-3 flex items-center gap-1.5">
+                            <span className="text-[11px] text-slate-500">KKM</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              value={editMapelKkm}
+                              onChange={(e) => setEditMapelKkm(e.target.value)}
+                              title="KKM"
+                              className="w-full min-h-[36px] px-2 rounded-lg border border-slate-300 text-xs font-mono text-center"
+                            />
+                          </div>
+                          <label className="sm:col-span-5 flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
                             <input
                               type="checkbox"
                               checked={editMapelHanyaSas}
@@ -1860,11 +2448,11 @@ export function AdminHubView({
                             />
                             <span>Hanya {examCode}</span>
                           </label>
-                          <div className="sm:col-span-2 flex items-center justify-end gap-1">
+                          <div className="sm:col-span-4 flex items-center justify-end gap-1">
                             <button
                               type="button"
                               onClick={() => void handleSaveEditMapel(m.id)}
-                              className="min-h-[34px] px-2.5 rounded-lg bg-teal-700 text-white text-xs font-semibold cursor-pointer"
+                              className="min-h-[34px] px-3 rounded-lg bg-teal-700 text-white text-xs font-semibold cursor-pointer"
                             >
                               Simpan
                             </button>
@@ -1880,26 +2468,48 @@ export function AdminHubView({
                         </div>
                       ) : (
                         <>
-                          <div className="min-w-0">
-                            <div className="font-semibold text-slate-900">
-                              {m.nama}
-                              <span className="ml-2 text-[11px] font-mono text-slate-400 font-normal">
-                                #{m.urutan}
+                          <div className="flex items-start gap-2 min-w-0">
+                            {!readOnly && activeMapelList.length > 1 && (
+                              <span
+                                title="Seret untuk mengurutkan"
+                                className="mt-0.5 text-slate-400 hover:text-slate-600 cursor-grab active:cursor-grabbing shrink-0 hidden sm:inline-flex"
+                              >
+                                <GripVertical className="w-4 h-4" />
                               </span>
+                            )}
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900">
+                                <span className="mr-1.5 text-[11px] font-mono text-slate-400 font-normal tabular-nums">
+                                  #{idx + 1}
+                                </span>
+                                {m.nama}
+                              </div>
+                              <div className="text-[11px] text-slate-600 mt-0.5 break-words">
+                                {namaRaporClean ? (
+                                  <span>
+                                    Cetak Rapor:{' '}
+                                    <span className="font-medium text-teal-800">{namaRaporClean}</span>
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400">
+                                    Cetak Rapor: sama dengan nama aplikasi
+                                  </span>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                disabled={readOnly}
+                                onClick={() => void handleToggleHanyaSas(m)}
+                                className="text-[11px] text-slate-500 hover:text-teal-700 mt-0.5 disabled:hover:text-slate-500 cursor-pointer"
+                              >
+                                {m.hanya_sas
+                                  ? `Mode: Hanya ${examCode}`
+                                  : `Mode: ${examCode} + RT + RPH`}
+                              </button>
                             </div>
-                            <button
-                              type="button"
-                              disabled={readOnly}
-                              onClick={() => void handleToggleHanyaSas(m)}
-                              className="text-[11px] text-slate-500 hover:text-teal-700 mt-0.5 disabled:hover:text-slate-500 cursor-pointer"
-                            >
-                              {m.hanya_sas
-                                ? `Mode: Hanya ${examCode}`
-                                : `Mode: ${examCode} + RT + RPH`}
-                            </button>
                           </div>
 
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center justify-end gap-1 w-full sm:w-auto shrink-0">
                             <span className="text-[11px] text-slate-500">KKM</span>
                             <input
                               type="number"
@@ -1908,21 +2518,45 @@ export function AdminHubView({
                               disabled={readOnly}
                               defaultValue={m.kkm}
                               onBlur={(e) => void handleUpdateKkm(m.id, Number(e.target.value))}
-                              className="w-14 min-h-[36px] px-2 rounded-lg border border-slate-300 text-center font-mono font-semibold text-xs sm:text-sm tabular-nums disabled:bg-slate-100"
+                              className="w-12 sm:w-14 min-h-[34px] px-1.5 sm:px-2 rounded-lg border border-slate-300 text-center font-mono font-semibold text-xs sm:text-sm tabular-nums disabled:bg-slate-100 mr-0.5"
                             />
                             {!readOnly && (
                               <>
+                                {activeMapelList.length > 1 && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={idx === 0 || reorderingMapel}
+                                      onClick={() => handleMoveMapel(idx, -1)}
+                                      aria-label={`Naikkan mapel ${m.nama}`}
+                                      title="Geser ke atas"
+                                      className="min-h-[34px] min-w-[30px] rounded-lg text-slate-400 hover:text-teal-700 hover:bg-teal-50 flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                                    >
+                                      <ArrowUp className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={idx === activeMapelList.length - 1 || reorderingMapel}
+                                      onClick={() => handleMoveMapel(idx, 1)}
+                                      aria-label={`Turunkan mapel ${m.nama}`}
+                                      title="Geser ke bawah"
+                                      className="min-h-[34px] min-w-[30px] rounded-lg text-slate-400 hover:text-teal-700 hover:bg-teal-50 flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                                    >
+                                      <ArrowDown className="w-3.5 h-3.5" />
+                                    </button>
+                                  </>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => {
                                     setConfirmDeleteMapelId(null);
                                     setEditingMapelId(m.id);
                                     setEditMapelNama(m.nama);
-                                    setEditMapelUrutan(String(m.urutan));
+                                    setEditMapelNamaRapor(m.nama_rapor || '');
                                     setEditMapelKkm(String(m.kkm));
                                     setEditMapelHanyaSas(m.hanya_sas);
                                   }}
-                                  className="min-h-[36px] min-w-[36px] rounded-lg text-slate-500 hover:text-teal-700 hover:bg-teal-50 flex items-center justify-center cursor-pointer"
+                                  className="min-h-[34px] min-w-[32px] rounded-lg text-slate-500 hover:text-teal-700 hover:bg-teal-50 flex items-center justify-center cursor-pointer"
                                   aria-label={`Edit mapel ${m.nama}`}
                                 >
                                   <Pencil className="w-4 h-4" />
@@ -1948,7 +2582,7 @@ export function AdminHubView({
                                   <button
                                     type="button"
                                     onClick={() => setConfirmDeleteMapelId(m.id)}
-                                    className="min-h-[36px] min-w-[36px] rounded-lg text-slate-400 hover:text-red-700 hover:bg-red-50 flex items-center justify-center cursor-pointer"
+                                    className="min-h-[34px] min-w-[32px] rounded-lg text-slate-400 hover:text-red-700 hover:bg-red-50 flex items-center justify-center cursor-pointer"
                                     aria-label={`Hapus mapel ${m.nama}`}
                                   >
                                     <Trash2 className="w-4 h-4" />
@@ -2003,7 +2637,7 @@ export function AdminHubView({
       {tab === 'akun' && (
         <div className="space-y-4">
           {!readOnly && (
-            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl">
+            <div className="flex overflow-x-auto sm:inline-flex sm:flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl max-w-full">
               {(
                 [
                   {id: 'manual', label: 'Kelola Manual'},
@@ -2014,7 +2648,7 @@ export function AdminHubView({
                   key={m.id}
                   type="button"
                   onClick={() => setAkunMode(m.id)}
-                  className={`min-h-[34px] px-3 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`min-h-[34px] px-3 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     akunMode === m.id
                       ? 'bg-teal-700 text-white shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -2023,6 +2657,16 @@ export function AdminHubView({
                   {m.label}
                 </button>
               ))}
+            </div>
+          )}
+
+          {profileMigrationRequired && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <div>
+                Kolom <code className="font-mono font-semibold">nip</code> pada akun guru belum tersedia di database. Jalankan{' '}
+                <code className="font-mono font-semibold">supabase/migrations/20261210_profile_nip.sql</code> di Supabase SQL Editor bila ingin menyimpan NIP Wali Kelas.
+              </div>
             </div>
           )}
 
@@ -2044,7 +2688,7 @@ export function AdminHubView({
                 <UserPlus className="w-4 h-4 text-teal-700" />
                 Tambah Akun Guru / Panitia / Admin
               </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
                 <input
                   type="text"
                   required
@@ -2052,6 +2696,13 @@ export function AdminHubView({
                   onChange={(e) => setNewGuruNama(e.target.value)}
                   placeholder="Nama lengkap"
                   className="min-h-[40px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm"
+                />
+                <input
+                  type="text"
+                  value={newGuruNip}
+                  onChange={(e) => setNewGuruNip(e.target.value)}
+                  placeholder="NIP (opsional)"
+                  className="min-h-[40px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm font-mono"
                 />
                 <input
                   type="tel"
@@ -2113,7 +2764,14 @@ export function AdminHubView({
                         value={editProfileNama}
                         onChange={(e) => setEditProfileNama(e.target.value)}
                         placeholder="Nama"
-                        className="sm:col-span-4 min-h-[38px] px-3 rounded-lg border border-teal-600 text-xs sm:text-sm"
+                        className="sm:col-span-3 min-h-[38px] px-3 rounded-lg border border-teal-600 text-xs sm:text-sm"
+                      />
+                      <input
+                        type="text"
+                        value={editProfileNip}
+                        onChange={(e) => setEditProfileNip(e.target.value)}
+                        placeholder="NIP (opsional)"
+                        className="sm:col-span-2 min-h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs font-mono"
                       />
                       <select
                         value={editProfileRole}
@@ -2143,20 +2801,21 @@ export function AdminHubView({
                         placeholder="No. WA"
                         className="sm:col-span-2 min-h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs font-mono"
                       />
-                      <div className="sm:col-span-2 flex items-center justify-end gap-1.5">
+                      <div className="sm:col-span-1 flex items-center justify-end gap-1">
                         <button
                           type="button"
                           onClick={() => void handleSaveEditProfile(p.id)}
-                          className="min-h-[36px] px-3 rounded-lg bg-teal-700 text-white text-xs font-semibold cursor-pointer"
+                          className="min-h-[36px] px-2.5 rounded-lg bg-teal-700 text-white text-xs font-semibold cursor-pointer"
                         >
                           Simpan
                         </button>
                         <button
                           type="button"
                           onClick={() => setEditingProfileId(null)}
-                          className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 text-xs text-slate-600 cursor-pointer"
+                          className="min-h-[36px] px-2 rounded-lg border border-slate-200 text-xs text-slate-600 cursor-pointer"
+                          aria-label="Batal"
                         >
-                          Batal
+                          <X className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </div>
@@ -2175,6 +2834,12 @@ export function AdminHubView({
                             <>
                               <span>·</span>
                               <span>Wali {p.kelas_wali}</span>
+                            </>
+                          )}
+                          {p.nip && (
+                            <>
+                              <span>·</span>
+                              <span className="font-mono">NIP {p.nip}</span>
                             </>
                           )}
                           <span>·</span>
@@ -2208,6 +2873,7 @@ export function AdminHubView({
                             onClick={() => {
                               setEditingProfileId(p.id);
                               setEditProfileNama(p.nama);
+                              setEditProfileNip(p.nip || '');
                               setEditProfileRole(p.role);
                               setEditProfileWali(p.kelas_wali || '');
                               setEditProfileWa(p.nomor_wa || '');
@@ -2315,7 +2981,7 @@ export function AdminHubView({
       {tab === 'pemetaan' && (
         <div className="space-y-4">
           {!readOnly && (
-            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl">
+            <div className="flex overflow-x-auto sm:inline-flex sm:flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl max-w-full">
               {(
                 [
                   {id: 'manual', label: 'Kelola Manual'},
@@ -2326,7 +2992,7 @@ export function AdminHubView({
                   key={m.id}
                   type="button"
                   onClick={() => setPemetaanMode(m.id)}
-                  className={`min-h-[34px] px-3 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`min-h-[34px] px-3 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     pemetaanMode === m.id
                       ? 'bg-teal-700 text-white shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -2358,10 +3024,11 @@ export function AdminHubView({
                 className="min-h-[40px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white"
               >
                 {profiles
-                  .filter((p) => p.aktif && p.role !== 'panitia')
+                  .filter((p) => p.aktif)
                   .map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.nama}
+                      {p.role === 'panitia' ? ' (Panitia)' : p.role === 'admin' ? ' (Admin)' : ''}
                     </option>
                   ))}
               </select>
@@ -2443,7 +3110,7 @@ export function AdminHubView({
                   return (
                     <div
                       key={m.id}
-                      className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm"
+                      className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs sm:text-sm"
                     >
                       {isEditing ? (
                         <div className="w-full grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
@@ -2453,10 +3120,15 @@ export function AdminHubView({
                             className="sm:col-span-4 min-h-[36px] px-2.5 rounded-lg border border-teal-600 text-xs sm:text-sm bg-white"
                           >
                             {profiles
-                              .filter((p) => p.aktif && p.role !== 'panitia')
+                              .filter((p) => p.aktif)
                               .map((p) => (
                                 <option key={p.id} value={p.id}>
                                   {p.nama}
+                                  {p.role === 'panitia'
+                                    ? ' (Panitia)'
+                                    : p.role === 'admin'
+                                      ? ' (Admin)'
+                                      : ''}
                                 </option>
                               ))}
                           </select>
@@ -2511,7 +3183,7 @@ export function AdminHubView({
                             <span className="text-teal-800 font-medium">{m.mapel_nama}</span>
                           </div>
                           {!readOnly && (
-                            <div className="flex items-center gap-1 shrink-0">
+                            <div className="flex items-center justify-end gap-1 w-full sm:w-auto shrink-0">
                               <button
                                 type="button"
                                 onClick={() => {
@@ -2603,7 +3275,7 @@ export function AdminHubView({
                 [
                   {key: 'nis', label: 'NIS', placeholder: '26001', type: 'text'},
                   {key: 'nisn', label: 'NISN', placeholder: '0123456789', type: 'text'},
-                  {key: 'jenis_kelamin', label: 'Jenis Kelamin', placeholder: 'Laki-laki / Perempuan', type: 'text'},
+                  {key: 'jenis_kelamin', label: 'Jenis Kelamin', placeholder: '', type: 'select'},
                   {key: 'tempat_lahir', label: 'Tempat Lahir', placeholder: 'Probolinggo', type: 'text'},
                   {key: 'tanggal_lahir', label: 'Tanggal Lahir', placeholder: '', type: 'date'},
                   {key: 'agama', label: 'Agama', placeholder: 'Islam', type: 'text'},
@@ -2619,22 +3291,41 @@ export function AdminHubView({
                 ] as const
               ).map((field) => {
                 const isDate = field.type === 'date';
+                const isSelect = field.type === 'select';
                 const rawVal = identitasForm[field.key];
                 return (
                   <div key={field.key}>
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                       {field.label}
                     </label>
-                    <input
-                      type={field.type}
-                      disabled={readOnly}
-                      value={isDate ? toDateInputValue(rawVal) : rawVal}
-                      onChange={(e) =>
-                        setIdentitasForm((prev) => ({...prev, [field.key]: e.target.value}))
-                      }
-                      placeholder={field.placeholder}
-                      className="w-full min-h-[38px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white disabled:bg-slate-100"
-                    />
+                    {isSelect ? (
+                      <select
+                        disabled={readOnly}
+                        value={rawVal}
+                        onChange={(e) =>
+                          setIdentitasForm((prev) => ({...prev, [field.key]: e.target.value}))
+                        }
+                        className="w-full min-h-[38px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white disabled:bg-slate-100"
+                      >
+                        <option value="">-- Pilih Jenis Kelamin --</option>
+                        <option value="Laki-laki">Laki-laki</option>
+                        <option value="Perempuan">Perempuan</option>
+                        {rawVal && rawVal !== 'Laki-laki' && rawVal !== 'Perempuan' && (
+                          <option value={rawVal}>{rawVal}</option>
+                        )}
+                      </select>
+                    ) : (
+                      <input
+                        type={field.type}
+                        disabled={readOnly}
+                        value={isDate ? toDateInputValue(rawVal) : rawVal}
+                        onChange={(e) =>
+                          setIdentitasForm((prev) => ({...prev, [field.key]: e.target.value}))
+                        }
+                        placeholder={field.placeholder}
+                        className="w-full min-h-[38px] px-3 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white disabled:bg-slate-100"
+                      />
+                    )}
                     {isDate && rawVal && (
                       <p className="mt-1 text-[10px] text-slate-500">
                         Tampilan rapor: {formatTanggalIndo(rawVal)}

@@ -13,8 +13,12 @@ export const SB_TABLES = {
   wa_logs: 'smf_wa_logs',
   rapor_profil_lulusan: 'smf_rapor_profil_lulusan',
   rapor_program: 'smf_rapor_program',
+  program_kelas: 'smf_program_kelas',
+  mentor_kanvas: 'smf_mentor_kanvas',
   rapor_ekskul: 'smf_rapor_ekskul',
   rapor_catatan: 'smf_rapor_catatan',
+  tujuan_pembelajaran: 'smf_tujuan_pembelajaran',
+  rapor_capaian_mapel: 'smf_rapor_capaian_mapel',
 } as const;
 
 let cachedClient: SupabaseClient | null = null;

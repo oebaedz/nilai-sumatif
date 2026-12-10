@@ -80,6 +80,8 @@ export function DashboardView({
 
   const {pengaturan, summary, mapel_progress, wali_kelas_summary} = data;
   const examCode = getExamShortCode(pengaturan.judul_sumatif);
+  const cpTpAktif = pengaturan.input_cp_tp_dibuka ?? true;
+  const showCpTp = user.role === 'admin' || cpTpAktif;
 
   return (
     <div className="space-y-4 sm:space-y-5">
@@ -96,6 +98,12 @@ export function DashboardView({
             <span>{summary.total_siswa} siswa</span>
             <span aria-hidden="true">·</span>
             <span>{summary.total_pasangan} kelas×mapel</span>
+            {showCpTp && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>Capaian {summary.capaian_persen ?? 0}%</span>
+              </>
+            )}
             <span aria-hidden="true">·</span>
             {pengaturan.input_dibuka ? (
               <span className="text-teal-700 font-semibold">Input RT & RPH Dibuka</span>
@@ -105,14 +113,25 @@ export function DashboardView({
                 Input Ditutup
               </span>
             )}
+            {cpTpAktif ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-teal-700 font-semibold">Menu CP/TP Aktif</span>
+              </>
+            ) : user.role === 'admin' ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-slate-500 font-medium">CP/TP Tersembunyi</span>
+              </>
+            ) : null}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
           <button
             type="button"
             onClick={onGoToInput}
-            className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[42px] px-3.5 rounded-xl bg-teal-700 text-white text-xs sm:text-sm font-semibold hover:bg-teal-800 transition-colors cursor-pointer"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[42px] px-3.5 rounded-xl bg-teal-700 text-white text-xs sm:text-sm font-semibold hover:bg-teal-800 transition-colors cursor-pointer"
           >
             <ClipboardList className="w-4 h-4" />
             <span>Buka Input Nilai</span>
@@ -121,7 +140,7 @@ export function DashboardView({
             <button
               type="button"
               onClick={onOpenAdmin}
-              className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[42px] px-3.5 rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[42px] px-3.5 rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
             >
               <span>{user.role === 'admin' ? `Kelola Impor & ${examCode}` : 'Lihat Data Admin'}</span>
             </button>
@@ -225,6 +244,12 @@ export function DashboardView({
               <span>RT/RPH {wali_kelas_summary.rt_rph_persen}%</span>
               <span className="text-slate-300">·</span>
               <span>{examCode} {wali_kelas_summary.sas_persen}%</span>
+              {showCpTp && (
+                <>
+                  <span className="text-slate-300">·</span>
+                  <span>Capaian {wali_kelas_summary.capaian_persen ?? 0}%</span>
+                </>
+              )}
               <span className="text-slate-300">·</span>
               <span className="font-semibold text-emerald-700">
                 Nilai Akhir {wali_kelas_summary.nilai_akhir_persen}%
@@ -238,23 +263,42 @@ export function DashboardView({
                 </>
               )}
             </div>
+            {wali_kelas_summary.rapor_wali_summary && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] sm:text-xs text-slate-600 font-mono tabular-nums">
+                <span className="font-sans font-semibold text-slate-700">Data Rapor:</span>
+                <span>
+                  Profil {wali_kelas_summary.rapor_wali_summary.profil_lengkap}/
+                  {wali_kelas_summary.rapor_wali_summary.total_siswa}
+                </span>
+                <span className="text-slate-300">·</span>
+                <span>
+                  Program {wali_kelas_summary.rapor_wali_summary.program_lengkap}/
+                  {wali_kelas_summary.rapor_wali_summary.total_siswa}
+                </span>
+                <span className="text-slate-300">·</span>
+                <span>
+                  Catatan {wali_kelas_summary.rapor_wali_summary.catatan_lengkap}/
+                  {wali_kelas_summary.rapor_wali_summary.total_siswa}
+                </span>
+              </div>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full md:w-auto shrink-0">
             <button
               type="button"
               onClick={onOpenKelengkapan}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 cursor-pointer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 cursor-pointer"
             >
-              <CheckCircle2 className="w-3.5 h-3.5 text-teal-700" />
+              <CheckCircle2 className="w-3.5 h-3.5 text-teal-700 shrink-0" />
               <span>Cek Kelengkapan {wali_kelas_summary.kelas}</span>
             </button>
             <button
               type="button"
               onClick={() => onOpenLegerKelas(wali_kelas_summary.kelas)}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-teal-50 border border-teal-200 hover:bg-teal-100 text-xs font-semibold text-teal-900 cursor-pointer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-teal-50 border border-teal-200 hover:bg-teal-100 text-xs font-semibold text-teal-900 cursor-pointer"
             >
-              <Table2 className="w-3.5 h-3.5" />
+              <Table2 className="w-3.5 h-3.5 shrink-0" />
               <span>Leger {wali_kelas_summary.kelas}</span>
             </button>
           </div>
@@ -325,6 +369,15 @@ export function DashboardView({
                       <span>
                         Akhir: <strong className="text-emerald-700">{naPct}%</strong>
                       </span>
+                      {showCpTp && (!m.hanya_sas || (m.capaian_terisi ?? 0) > 0) && (
+                        <span>
+                          Capaian:{' '}
+                          <strong>
+                            {m.capaian_terisi ?? 0}/{m.total_siswa}
+                          </strong>{' '}
+                          ({m.tp_count ?? 0} TP)
+                        </span>
+                      )}
                       {m.remidi_count > 0 && (
                         <span className="text-red-700 font-semibold">{m.remidi_count} remidi</span>
                       )}
@@ -344,6 +397,7 @@ export function DashboardView({
                     <th className="py-3 px-4 text-center">RT & RPH (Guru)</th>
                     <th className="py-3 px-4 text-center">{examCode} (Admin)</th>
                     <th className="py-3 px-4 text-center">Nilai Akhir Terbit</th>
+                    {showCpTp && <th className="py-3 px-4 text-center">Capaian</th>}
                     <th className="py-3 px-4 text-center">Remidi</th>
                   </tr>
                 </thead>
@@ -359,6 +413,7 @@ export function DashboardView({
                       m.total_siswa === 0
                         ? 0
                         : Math.round((m.nilai_akhir_terisi / m.total_siswa) * 100);
+                    const capDone = m.capaian_terisi ?? 0;
 
                     return (
                       <tr key={m.mapel_id} className="hover:bg-slate-50/70">
@@ -385,6 +440,17 @@ export function DashboardView({
                             {m.nilai_akhir_terisi}/{m.total_siswa} ({naPct}%)
                           </span>
                         </td>
+                        {showCpTp && (
+                          <td className="py-2.5 px-4 text-center font-mono text-xs tabular-nums text-slate-600">
+                            {m.hanya_sas && capDone === 0 ? (
+                              <span className="text-slate-400">—</span>
+                            ) : (
+                              <span>
+                                {capDone}/{m.total_siswa} · {m.tp_count ?? 0} TP
+                              </span>
+                            )}
+                          </td>
+                        )}
                         <td className="py-2.5 px-4 text-center font-mono text-xs tabular-nums">
                           {m.remidi_count > 0 ? (
                             <span className="font-semibold text-red-700">{m.remidi_count}</span>

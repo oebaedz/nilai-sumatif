@@ -8,16 +8,30 @@ import type {
   DashboardData,
   DashboardMapelProgress,
   GradeRow,
+  KanvasAssignmentCard,
+  KanvasSheetResponse,
+  KanvasSheetStudentRow,
   LegerCell,
   LegerStudentRow,
   MapelItem,
+  MentorKanvasMapping,
+  ProgramKelasItem,
+  RaporProgramNama,
   RemidiItem,
   SessionUser,
   TeachingAssignmentCard,
   UserRole,
   WahaPreviewRecipient,
   WahaTargetType,
+  WaliReminderMapelItem,
+  WaliReminderPreviewResponse,
+  WaliReminderTeacherItem,
 } from '../src/types.js';
+import {
+  convertNilaiToPredikat,
+  findKonversiSourceMapel,
+  normalizeKonversiConfig,
+} from '../src/lib/programKonversi.js';
 import {
   computeNilaiAkhir,
   isInputLengkap,
@@ -28,15 +42,25 @@ import {
 import {hashPin, signSessionToken, verifyPin, verifySessionToken} from './crypto.js';
 import {
   dbBatchInsertSiswa,
+  dbBatchSaveKanvasScores,
   dbBatchSaveRaporAbsensiCatatan,
+  dbBatchSaveRaporCapaianMapel,
   dbBatchUpsertNilai,
+  dbBatchUpsertProgramKelas,
+  dbBatchUpsertRaporProgramMappings,
   dbBatchUpsertSiswaIdentitas,
   dbClearAllGuruMapel,
+  dbCopyTujuanPembelajaranFromKelas,
+  dbCreateMentorKanvas,
   dbCreateProfile,
+  dbCreateTujuanPembelajaran,
   dbDeleteGuruMapel,
+  dbDeleteMentorKanvas,
   dbDeleteOrArchiveKelas,
   dbDeleteOrArchiveMapel,
+  dbDeleteOrArchiveProgramKelas,
   dbDeleteOrArchiveSiswa,
+  dbDeleteOrArchiveTujuanPembelajaran,
   dbDeleteProfile,
   dbFindProfileById,
   dbFindProfileByIdCached,
@@ -45,30 +69,50 @@ import {
   dbGetNilaiOne,
   dbGetPengaturan,
   dbGetRaporKelasBundle,
+  dbGetTujuanPembelajaranById,
   dbInsertSiswa,
   dbInsertWaLog,
+  dbListAllRaporProgram,
+  dbListAllTpSummary,
+  dbListCapaianSummary,
   dbListGuruMapel,
   dbListKelas,
   dbListMapel,
+  dbListMapelWithMeta,
   dbListMappingsWithNames,
+  dbListMentorKanvas,
   dbListNilai,
+  dbListOtherKelasWithTp,
   dbListProfiles,
+  dbListProfilesWithMeta,
+  dbListProgramKelas,
+  dbListRaporCapaianMapel,
   dbListSiswa,
   dbListSiswaByKelasList,
   dbListSiswaIdentitas,
+  dbListTujuanPembelajaran,
   dbListWaLogs,
+  dbReactivateSiswaByIds,
+  dbReorderKelas,
+  dbReorderMapel,
+  dbReorderProgramKelas,
+  dbReorderTujuanPembelajaran,
   dbSaveRaporSiswa,
   dbUpdateGuruMapel,
   dbUpdateKelas,
   dbUpdateMapel,
   dbUpdatePengaturan,
   dbUpdateProfile,
+  dbUpdateProgramKelas,
   dbUpdateSiswa,
   dbUpdateSiswaIdentitas,
+  dbUpdateTujuanPembelajaran,
   dbUpsertGuruMapel,
   dbUpsertKelas,
   dbUpsertMapel,
   dbUpsertNilai,
+  dbUpsertProgramKelas,
+  normalizeWahaGroups,
 } from './dataBridge.js';
 import {
   checkSystemStatus,
@@ -81,19 +125,19 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const DEFAULT_KELAS = ['7A', '7B', '8A', '8B', '9A', '9B'];
-const DEFAULT_MAPEL: Array<{nama: string; kkm: number; hanya_sas: boolean}> = [
-  {nama: 'PAI', kkm: 75, hanya_sas: false},
-  {nama: 'Aswaja', kkm: 75, hanya_sas: false},
-  {nama: 'B. Arab', kkm: 75, hanya_sas: false},
-  {nama: 'PKn', kkm: 75, hanya_sas: false},
-  {nama: 'PJOK', kkm: 75, hanya_sas: false},
-  {nama: 'B. Inggris', kkm: 75, hanya_sas: false},
-  {nama: 'B. Indonesia', kkm: 75, hanya_sas: false},
-  {nama: 'IPS', kkm: 75, hanya_sas: false},
-  {nama: 'Matematika', kkm: 75, hanya_sas: false},
-  {nama: 'IPA', kkm: 75, hanya_sas: false},
-  {nama: 'Bahasa Daerah', kkm: 75, hanya_sas: false},
-  {nama: 'P2AT', kkm: 75, hanya_sas: true},
+const DEFAULT_MAPEL: Array<{nama: string; nama_rapor: string; kkm: number; hanya_sas: boolean}> = [
+  {nama: 'PAI', nama_rapor: 'Pendidikan Agama Islam dan Budi Pekerti', kkm: 75, hanya_sas: false},
+  {nama: 'Aswaja', nama_rapor: 'Pendidikan Aswaja dan Ke-NU-an', kkm: 75, hanya_sas: false},
+  {nama: 'B. Arab', nama_rapor: 'Bahasa Arab', kkm: 75, hanya_sas: false},
+  {nama: 'PKn', nama_rapor: 'Pendidikan Pancasila', kkm: 75, hanya_sas: false},
+  {nama: 'PJOK', nama_rapor: 'Pendidikan Jasmani, Olahraga, dan Kesehatan', kkm: 75, hanya_sas: false},
+  {nama: 'B. Inggris', nama_rapor: 'Bahasa Inggris', kkm: 75, hanya_sas: false},
+  {nama: 'B. Indonesia', nama_rapor: 'Bahasa Indonesia', kkm: 75, hanya_sas: false},
+  {nama: 'IPS', nama_rapor: 'Ilmu Pengetahuan Sosial', kkm: 75, hanya_sas: false},
+  {nama: 'Matematika', nama_rapor: 'Matematika', kkm: 75, hanya_sas: false},
+  {nama: 'IPA', nama_rapor: 'Ilmu Pengetahuan Alam', kkm: 75, hanya_sas: false},
+  {nama: 'Bahasa Daerah', nama_rapor: 'Bahasa Daerah', kkm: 75, hanya_sas: false},
+  {nama: 'P2AT', nama_rapor: 'P2AT', kkm: 75, hanya_sas: true},
 ];
 
 interface AuthedRequest extends Request {
@@ -104,10 +148,12 @@ async function seedDefaultKelasAndMapel() {
   for (let i = 0; i < DEFAULT_KELAS.length; i++) {
     await dbUpsertKelas(DEFAULT_KELAS[i], i + 1);
   }
+  const {migration_required: mapelColMissing} = await dbListMapelWithMeta(false);
   for (let i = 0; i < DEFAULT_MAPEL.length; i++) {
     const m = DEFAULT_MAPEL[i];
     await dbUpsertMapel({
       nama: m.nama,
+      ...(mapelColMissing ? {} : {nama_rapor: m.nama_rapor}),
       urutan: i + 1,
       kkm: m.kkm,
       hanya_sas: m.hanya_sas,
@@ -321,6 +367,7 @@ export function createApiApp(): express.Express {
         pengaturanSummary = {
           id: p.id,
           input_dibuka: p.input_dibuka,
+          input_cp_tp_dibuka: p.input_cp_tp_dibuka ?? true,
           nama_sekolah: p.nama_sekolah,
           judul_sumatif: p.judul_sumatif,
           nama_app: p.nama_app || 'Nilai Sumatif',
@@ -500,21 +547,30 @@ export function createApiApp(): express.Express {
     res.json({mapel});
   });
 
-  // Dashboard overview (tracks RT/RPH readiness independently from SAS & Nilai Akhir)
+  // Dashboard overview (tracks RT/RPH readiness independently from SAS & Nilai Akhir + Fase 2/3)
   app.get('/api/dasbor', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.user!;
-    const [pengaturan, kelasRows, mapelRows, mappings, profiles] = await Promise.all([
+    const [pengaturan, kelasRows, mapelRows, mappings, profiles, tpRes] = await Promise.all([
       dbGetPengaturan(),
       dbListKelas(true),
       dbListMapel(true),
       dbListGuruMapel(),
       dbListProfiles(true),
+      dbListAllTpSummary(),
     ]);
 
     let siswaRows: Awaited<ReturnType<typeof dbListSiswa>> = [];
     let nilaiRows: Awaited<ReturnType<typeof dbListNilai>> = [];
+    let capaianRows: Array<{siswa_id: string; mapel_id: string; deskripsi_capaian: string}> = [];
     if (isAdminOrPanitia(user)) {
-      [siswaRows, nilaiRows] = await Promise.all([dbListSiswa(), dbListNilai()]);
+      const [sRows, nRows, cRes] = await Promise.all([
+        dbListSiswa(),
+        dbListNilai(),
+        dbListCapaianSummary(),
+      ]);
+      siswaRows = sRows;
+      nilaiRows = nRows;
+      capaianRows = cRes.rows;
     } else {
       const relevantKelas = Array.from(
         new Set([
@@ -525,7 +581,13 @@ export function createApiApp(): express.Express {
       if (relevantKelas.length > 0) {
         siswaRows = await dbListSiswaByKelasList(relevantKelas);
         if (siswaRows.length > 0) {
-          nilaiRows = await dbListNilai({siswaIds: siswaRows.map((s) => s.id)});
+          const sIds = siswaRows.map((s) => s.id);
+          const [nRows, cRes] = await Promise.all([
+            dbListNilai({siswaIds: sIds}),
+            dbListCapaianSummary({siswaIds: sIds}),
+          ]);
+          nilaiRows = nRows;
+          capaianRows = cRes.rows;
         }
       }
     }
@@ -540,6 +602,13 @@ export function createApiApp(): express.Express {
     const nilaiIndex = new Map<string, {sas: number | null; rt: number | null; rph: number | null}>();
     for (const n of nilaiRows) {
       nilaiIndex.set(`${n.siswa_id}|${n.mapel_id}`, {sas: n.sas, rt: n.rt, rph: n.rph});
+    }
+
+    const capaianFilledSet = new Set<string>();
+    for (const c of capaianRows) {
+      if (c.deskripsi_capaian.trim().length > 0) {
+        capaianFilledSet.add(`${c.siswa_id}|${c.mapel_id}`);
+      }
     }
 
     const userTaughtPairs = new Set(
@@ -560,6 +629,8 @@ export function createApiApp(): express.Express {
     let rtRphEligibleTotal = 0;
     let sasDoneTotal = 0;
     let naDoneTotal = 0;
+    let capaianDoneTotal = 0;
+    let capaianEligibleTotal = 0;
     let slotTotal = 0;
     let totalRemidi = 0;
     const distinctStudentsInScope = new Set<string>();
@@ -576,6 +647,8 @@ export function createApiApp(): express.Express {
         sas_terisi: 0,
         nilai_akhir_terisi: 0,
         remidi_count: 0,
+        tp_count: 0,
+        capaian_terisi: 0,
       });
     }
 
@@ -585,6 +658,7 @@ export function createApiApp(): express.Express {
       const m = pair.mapel;
       const agg = mapelAgg.get(m.id)!;
       agg.total_siswa += sIds.length;
+      agg.tp_count = (agg.tp_count || 0) + (tpRes.counts.get(`${pair.kelas}|${m.id}`) || 0);
 
       for (const sid of sIds) {
         distinctStudentsInScope.add(sid);
@@ -600,6 +674,13 @@ export function createApiApp(): express.Express {
             rtRphDoneTotal++;
             agg.rt_rph_terisi++;
           }
+          capaianEligibleTotal++;
+          if (capaianFilledSet.has(`${sid}|${m.id}`)) {
+            capaianDoneTotal++;
+            agg.capaian_terisi = (agg.capaian_terisi || 0) + 1;
+          }
+        } else if (capaianFilledSet.has(`${sid}|${m.id}`)) {
+          agg.capaian_terisi = (agg.capaian_terisi || 0) + 1;
         }
         if (sas !== null) {
           sasDoneTotal++;
@@ -626,6 +707,8 @@ export function createApiApp(): express.Express {
       let wRtEligible = 0;
       let wSasDone = 0;
       let wNaDone = 0;
+      let wCapaianDone = 0;
+      let wCapaianEligible = 0;
       let wSlot = 0;
       let wRemidi = 0;
       for (const m of mapelRows) {
@@ -638,6 +721,8 @@ export function createApiApp(): express.Express {
           if (!m.hanya_sas) {
             wRtEligible++;
             if (rt !== null && rph !== null) wRtDone++;
+            wCapaianEligible++;
+            if (capaianFilledSet.has(`${sid}|${m.id}`)) wCapaianDone++;
           }
           if (sas !== null) wSasDone++;
           const na = computeNilaiAkhir(sas, rt, rph, m.hanya_sas);
@@ -647,6 +732,85 @@ export function createApiApp(): express.Express {
           }
         }
       }
+
+      let raporWaliSummary: NonNullable<DashboardData['wali_kelas_summary']>['rapor_wali_summary'] = null;
+      if ((pengaturan.menu_rapor_aktif || user.role === 'admin') && waliSIds.length > 0) {
+        const raporBundle = await dbGetRaporKelasBundle(waliSIds);
+        if (!raporBundle.migration_required) {
+          const profilCounts = new Map<string, Set<number>>();
+          for (const p of raporBundle.profil_lulusan) {
+            if (p.predikat.trim() || p.deskripsi.trim()) {
+              const set = profilCounts.get(p.siswa_id) || new Set<number>();
+              set.add(p.dimensi_kode);
+              profilCounts.set(p.siswa_id, set);
+            }
+          }
+          const progBySiswa = new Map<
+            string,
+            {utama?: (typeof raporBundle.program_unggulan)[number]; kanvas?: (typeof raporBundle.program_unggulan)[number]}
+          >();
+          for (const pr of raporBundle.program_unggulan) {
+            const entry = progBySiswa.get(pr.siswa_id) || {};
+            if (pr.kategori === 'utama') entry.utama = pr;
+            if (pr.kategori === 'kanvas') entry.kanvas = pr;
+            progBySiswa.set(pr.siswa_id, entry);
+          }
+          const catatanSet = new Set<string>();
+          for (const c of raporBundle.catatan) {
+            if (c.catatan_wali.trim().length > 0) {
+              catatanSet.add(c.siswa_id);
+            }
+          }
+
+          const konversiConfig = normalizeKonversiConfig(pengaturan.konversi_program);
+          const konversiSourceMapel = konversiConfig.aktif
+            ? findKonversiSourceMapel(mapelRows, konversiConfig)
+            : null;
+          const konversiScoreBySiswa = new Map<string, number | null>();
+          if (konversiSourceMapel) {
+            for (const sid of waliSIds) {
+              const raw = nilaiIndex.get(`${sid}|${konversiSourceMapel.id}`);
+              const na = computeNilaiAkhir(
+                raw?.sas ?? null,
+                raw?.rt ?? null,
+                raw?.rph ?? null,
+                konversiSourceMapel.hanya_sas
+              );
+              konversiScoreBySiswa.set(sid, na);
+            }
+          }
+
+          let profilLengkap = 0;
+          let programLengkap = 0;
+          let catatanLengkap = 0;
+          for (const sid of waliSIds) {
+            if ((profilCounts.get(sid)?.size || 0) >= 8) profilLengkap++;
+            const pr = progBySiswa.get(sid);
+            const effectiveUtamaPredikat = konversiSourceMapel
+              ? convertNilaiToPredikat(konversiScoreBySiswa.get(sid) ?? null, konversiConfig)
+              : pr?.utama?.predikat || '';
+            if (
+              pr?.utama &&
+              (pr.utama.program === 'Kitab Kuning' || pr.utama.program === 'Tahfizh') &&
+              pr.utama.kelas_program.trim() &&
+              effectiveUtamaPredikat.trim() &&
+              pr.kanvas &&
+              pr.kanvas.kelas_program.trim() &&
+              pr.kanvas.predikat.trim()
+            ) {
+              programLengkap++;
+            }
+            if (catatanSet.has(sid)) catatanLengkap++;
+          }
+          raporWaliSummary = {
+            total_siswa: waliSIds.length,
+            profil_lengkap: profilLengkap,
+            program_lengkap: programLengkap,
+            catatan_lengkap: catatanLengkap,
+          };
+        }
+      }
+
       waliKelasSummary = {
         kelas: user.kelas_wali,
         total_siswa: waliSIds.length,
@@ -655,6 +819,8 @@ export function createApiApp(): express.Express {
         sas_persen: wSlot > 0 ? Math.round((wSasDone / wSlot) * 100) : 0,
         nilai_akhir_persen: wSlot > 0 ? Math.round((wNaDone / wSlot) * 100) : 0,
         remidi_count: wRemidi,
+        capaian_persen: wCapaianEligible > 0 ? Math.round((wCapaianDone / wCapaianEligible) * 100) : 0,
+        rapor_wali_summary: raporWaliSummary,
       };
     }
 
@@ -668,6 +834,8 @@ export function createApiApp(): express.Express {
         sas_persen: slotTotal > 0 ? Math.round((sasDoneTotal / slotTotal) * 100) : 0,
         nilai_akhir_persen: slotTotal > 0 ? Math.round((naDoneTotal / slotTotal) * 100) : 0,
         total_remidi: totalRemidi,
+        capaian_persen:
+          capaianEligibleTotal > 0 ? Math.round((capaianDoneTotal / capaianEligibleTotal) * 100) : 0,
       },
       mapel_progress: mapelProgress,
       wali_kelas_summary: waliKelasSummary,
@@ -676,23 +844,46 @@ export function createApiApp(): express.Express {
     res.json(payload);
   });
 
-  // F2: Teacher teaching cards (Kelas + Mapel)
+  // F2: Teacher teaching cards (Kelas + Mapel) + Mentor KANVAS cards
   app.get('/api/guru/assignments', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.user!;
-    const [pengaturan, allMappings, profiles, kelasRows, mapelRows] = await Promise.all([
-      dbGetPengaturan(),
-      dbListGuruMapel(),
-      dbListProfiles(true),
-      dbListKelas(true),
-      dbListMapel(true),
-    ]);
+    const [pengaturan, allMappings, profiles, kelasRows, mapelRows, tpRes, pkBundle, mentorBundle] =
+      await Promise.all([
+        dbGetPengaturan(),
+        dbListGuruMapel(),
+        dbListProfiles(true),
+        dbListKelas(true),
+        dbListMapel(true),
+        dbListAllTpSummary(),
+        dbListProgramKelas(true),
+        dbListMentorKanvas(),
+      ]);
 
     const kelasMap = new Map(kelasRows.map((k) => [k.nama, k]));
+    const userMentoredPkIds = new Set(
+      mentorBundle.rows.filter((m) => m.mentor_id === user.id).map((m) => m.program_kelas_id)
+    );
+    const activeKanvasClasses = pkBundle.rows.filter((pk) => pk.program === 'KANVAS');
+    const needKanvasData =
+      activeKanvasClasses.length > 0 && (isAdminOrPanitia(user) || userMentoredPkIds.size > 0);
 
     let siswaRows: Awaited<ReturnType<typeof dbListSiswa>> = [];
+    let allActiveSiswaForKanvas: Awaited<ReturnType<typeof dbListSiswa>> = [];
+    let allRaporProgramRows: Awaited<ReturnType<typeof dbListAllRaporProgram>>['rows'] = [];
     let nilaiRows: Awaited<ReturnType<typeof dbListNilai>> = [];
+    let capaianRows: Array<{siswa_id: string; mapel_id: string; deskripsi_capaian: string}> = [];
     if (isAdminOrPanitia(user)) {
-      [siswaRows, nilaiRows] = await Promise.all([dbListSiswa(), dbListNilai()]);
+      const [sRows, nRows, cRes, progRes] = await Promise.all([
+        dbListSiswa(),
+        dbListNilai(),
+        dbListCapaianSummary(),
+        needKanvasData ? dbListAllRaporProgram() : Promise.resolve({rows: [], migration_required: false}),
+      ]);
+      siswaRows = sRows;
+      allActiveSiswaForKanvas = sRows;
+      nilaiRows = nRows;
+      capaianRows = cRes.rows;
+      allRaporProgramRows = progRes.rows;
     } else {
       const relevantKelas = Array.from(
         new Set([
@@ -700,11 +891,22 @@ export function createApiApp(): express.Express {
           ...(user.kelas_wali && kelasMap.has(user.kelas_wali) ? [user.kelas_wali] : []),
         ])
       );
-      if (relevantKelas.length > 0) {
-        siswaRows = await dbListSiswaByKelasList(relevantKelas);
-        if (siswaRows.length > 0) {
-          nilaiRows = await dbListNilai({siswaIds: siswaRows.map((s) => s.id)});
-        }
+      const [sRows, kanvasAllSiswa, progRes] = await Promise.all([
+        relevantKelas.length > 0 ? dbListSiswaByKelasList(relevantKelas) : Promise.resolve([]),
+        needKanvasData ? dbListSiswa() : Promise.resolve([]),
+        needKanvasData ? dbListAllRaporProgram() : Promise.resolve({rows: [], migration_required: false}),
+      ]);
+      siswaRows = sRows;
+      allActiveSiswaForKanvas = kanvasAllSiswa;
+      allRaporProgramRows = progRes.rows;
+      if (siswaRows.length > 0) {
+        const sIds = siswaRows.map((s) => s.id);
+        const [nRows, cRes] = await Promise.all([
+          dbListNilai({siswaIds: sIds}),
+          dbListCapaianSummary({siswaIds: sIds}),
+        ]);
+        nilaiRows = nRows;
+        capaianRows = cRes.rows;
       }
     }
     const mapelMap = new Map(mapelRows.map((m) => [m.id, m]));
@@ -737,6 +939,13 @@ export function createApiApp(): express.Express {
     const nilaiIndex = new Map<string, {sas: number | null; rt: number | null; rph: number | null}>();
     for (const n of nilaiRows) {
       nilaiIndex.set(`${n.siswa_id}|${n.mapel_id}`, {sas: n.sas, rt: n.rt, rph: n.rph});
+    }
+
+    const capaianFilledSet = new Set<string>();
+    for (const c of capaianRows) {
+      if (c.deskripsi_capaian.trim().length > 0) {
+        capaianFilledSet.add(`${c.siswa_id}|${c.mapel_id}`);
+      }
     }
 
     const pairKeys = new Set<string>();
@@ -785,6 +994,7 @@ export function createApiApp(): express.Express {
       let nilaiAkhirTerisi = 0;
       let terisi = 0;
       let remidiCount = 0;
+      let capaianTerisi = 0;
       for (const sid of sIds) {
         const val = nilaiIndex.get(`${sid}|${mInfo.id}`);
         const sas = val?.sas ?? null;
@@ -806,17 +1016,21 @@ export function createApiApp(): express.Express {
             remidiCount++;
           }
         }
+        if (capaianFilledSet.has(`${sid}|${mInfo.id}`)) {
+          capaianTerisi++;
+        }
       }
 
       const key = `${kInfo.nama}|${mInfo.id}`;
       const assignedGurus = guruByPair.get(key) || [];
-      const isOwnSubject = isAdminOrPanitia(user) ? true : userTaughtSet.has(key);
-      const isWaliOfClass = user.kelas_wali === kInfo.nama;
+      const isMappedTeacher = userTaughtSet.has(key);
+      const isOwnSubject = user.role === 'admin' ? true : isMappedTeacher;
+      const isWaliOfClass = user.role !== 'panitia' && user.kelas_wali === kInfo.nama;
       const canEdit =
         user.role === 'admin'
           ? true
           : user.role === 'panitia'
-            ? false
+            ? !mInfo.hanya_sas && Boolean(pengaturan.input_dibuka && isMappedTeacher)
             : !mInfo.hanya_sas &&
               ((pengaturan.input_dibuka && isOwnSubject) ||
                 (!pengaturan.input_dibuka && isWaliOfClass));
@@ -845,6 +1059,8 @@ export function createApiApp(): express.Express {
               : 'Belum ada pengampu',
         is_own_subject: isOwnSubject,
         can_edit: canEdit,
+        tp_count: tpRes.counts.get(key) || 0,
+        capaian_terisi: capaianTerisi,
       });
     }
 
@@ -855,7 +1071,61 @@ export function createApiApp(): express.Express {
         a.mapel_urutan - b.mapel_urutan
     );
 
-    res.json({pengaturan, cards});
+    const kanvasCards: KanvasAssignmentCard[] = [];
+    if (needKanvasData) {
+      const activeStudentIds = new Set(allActiveSiswaForKanvas.map((s) => s.id));
+      const mentorsByPkId = new Map<string, string[]>();
+      for (const mk of mentorBundle.rows) {
+        const mentorProf = profileMap.get(mk.mentor_id);
+        if (!mentorProf) continue;
+        const list = mentorsByPkId.get(mk.program_kelas_id) || [];
+        if (!list.includes(mentorProf.nama)) list.push(mentorProf.nama);
+        mentorsByPkId.set(mk.program_kelas_id, list);
+      }
+
+      const kanvasRowsByKelas = new Map<string, {total: number; filled: number}>();
+      for (const pr of allRaporProgramRows) {
+        if (pr.kategori !== 'kanvas') continue;
+        if (!activeStudentIds.has(pr.siswa_id)) continue;
+        const kName = pr.kelas_program.trim().toLowerCase();
+        if (!kName) continue;
+        const entry = kanvasRowsByKelas.get(kName) || {total: 0, filled: 0};
+        entry.total++;
+        if (pr.predikat.trim().length > 0) {
+          entry.filled++;
+        }
+        kanvasRowsByKelas.set(kName, entry);
+      }
+
+      const visibleKanvasClasses = isAdminOrPanitia(user)
+        ? activeKanvasClasses
+        : activeKanvasClasses.filter((pk) => userMentoredPkIds.has(pk.id));
+
+      for (const pk of visibleKanvasClasses) {
+        const stats = kanvasRowsByKelas.get(pk.nama.trim().toLowerCase()) || {total: 0, filled: 0};
+        const mentorNames = mentorsByPkId.get(pk.id) || [];
+        const canEditKanvas =
+          user.role === 'admin'
+            ? true
+            : userMentoredPkIds.has(pk.id) &&
+              Boolean(pengaturan.input_dibuka || pengaturan.menu_rapor_aktif);
+        kanvasCards.push({
+          program_kelas_id: pk.id,
+          kelas_program: pk.nama,
+          urutan: pk.urutan,
+          total_siswa: stats.total,
+          terisi: stats.filled,
+          lengkap: stats.total > 0 && stats.filled === stats.total,
+          mentor_names: mentorNames,
+          can_edit: canEditKanvas,
+        });
+      }
+      kanvasCards.sort(
+        (a, b) => a.urutan - b.urutan || a.kelas_program.localeCompare(b.kelas_program)
+      );
+    }
+
+    res.json({pengaturan, cards, kanvas_cards: kanvasCards});
   });
 
   // F3: Get grade input sheet for (kelas, mapelId)
@@ -872,7 +1142,9 @@ export function createApiApp(): express.Express {
     const [mapel, pengaturan, userMappings, siswaList] = await Promise.all([
       dbGetMapelById(mapelId),
       dbGetPengaturan(),
-      user.role === 'guru' ? dbListGuruMapel(user.id) : Promise.resolve([]),
+      user.role === 'guru' || user.role === 'panitia'
+        ? dbListGuruMapel(user.id)
+        : Promise.resolve([]),
       dbListSiswa(kelas),
     ]);
 
@@ -882,7 +1154,7 @@ export function createApiApp(): express.Express {
     }
 
     const hasAssignment = userMappings.some((m) => m.kelas === kelas && m.mapel_id === mapelId);
-    const isWaliOfClass = user.kelas_wali === kelas;
+    const isWaliOfClass = user.role !== 'panitia' && user.kelas_wali === kelas;
 
     if (!isAdminOrPanitia(user) && !hasAssignment && !isWaliOfClass) {
       res.status(403).json({error: 'Anda tidak memiliki akses ke kelas dan mata pelajaran ini.'});
@@ -891,7 +1163,6 @@ export function createApiApp(): express.Express {
 
     const canEditSas = user.role === 'admin';
     const canEditRtRph =
-      user.role !== 'panitia' &&
       !mapel.hanya_sas &&
       (user.role === 'admin' ||
         (pengaturan.input_dibuka && hasAssignment) ||
@@ -935,10 +1206,6 @@ export function createApiApp(): express.Express {
   // F3: Auto-save grade cell
   app.patch('/api/nilai', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.user!;
-    if (user.role === 'panitia') {
-      res.status(403).json({error: 'Peran Panitia bersifat hanya-baca dan tidak dapat mengubah nilai.'});
-      return;
-    }
     const siswaId = String(req.body?.siswa_id || '').trim();
     const mapelId = String(req.body?.mapel_id || '').trim();
 
@@ -979,7 +1246,23 @@ export function createApiApp(): express.Express {
 
     if (hasRt || hasRph) {
       if (user.role !== 'admin') {
-        if (pengaturan.input_dibuka) {
+        if (user.role === 'panitia') {
+          if (!pengaturan.input_dibuka) {
+            res.status(403).json({
+              error:
+                'Input sudah ditutup. Akun Panitia hanya dapat mengisi nilai mapel yang diampu saat input dibuka.',
+            });
+            return;
+          }
+          const mappings = await dbListGuruMapel(user.id);
+          const hasAssign = mappings.some((m) => m.kelas === siswa.kelas && m.mapel_id === mapelId);
+          if (!hasAssign) {
+            res.status(403).json({
+              error: 'Peran Panitia bersifat hanya-baca untuk kelas dan mapel yang tidak Anda ampu.',
+            });
+            return;
+          }
+        } else if (pengaturan.input_dibuka) {
           const mappings = await dbListGuruMapel(user.id);
           const hasAssign = mappings.some((m) => m.kelas === siswa.kelas && m.mapel_id === mapelId);
           if (!hasAssign) {
@@ -1060,7 +1343,7 @@ export function createApiApp(): express.Express {
     const requestedKelas = String(req.query.kelas || '').trim();
 
     const [userMappings, pengaturan, allKelas, activeMapel] = await Promise.all([
-      isAdminOrPanitia(user) ? Promise.resolve([]) : dbListGuruMapel(user.id),
+      user.role === 'admin' ? Promise.resolve([]) : dbListGuruMapel(user.id),
       dbGetPengaturan(),
       dbListKelas(true),
       dbListMapel(true),
@@ -1145,14 +1428,13 @@ export function createApiApp(): express.Express {
     const canEditAllRtRph =
       user.role !== 'panitia' &&
       (user.role === 'admin' || (!pengaturan.input_dibuka && isWaliOfClass));
-    const editableMapelIds =
-      user.role === 'panitia'
-        ? []
-        : canEditAllRtRph
-          ? visibleMapel.filter((m) => !m.hanya_sas).map((m) => m.id)
-          : pengaturan.input_dibuka
-            ? taughtMapelIds
-            : [];
+    const editableMapelIds = canEditAllRtRph
+      ? visibleMapel.filter((m) => !m.hanya_sas).map((m) => m.id)
+      : pengaturan.input_dibuka
+        ? visibleMapel
+            .filter((m) => !m.hanya_sas && taughtMapelIds.includes(m.id))
+            .map((m) => m.id)
+        : [];
 
     res.json({
       kelas,
@@ -1251,22 +1533,37 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const [pengaturan, kelasRows, mapelRows, mappings, profiles] = await Promise.all([
+    const [pengaturan, kelasRows, mapelRows, mappings, profiles, tpRes] = await Promise.all([
       dbGetPengaturan(),
       dbListKelas(true),
       dbListMapel(true),
       dbListGuruMapel(),
       dbListProfiles(true),
+      dbListAllTpSummary(),
     ]);
 
     let siswaRows: Awaited<ReturnType<typeof dbListSiswa>> = [];
     let nilaiRows: Awaited<ReturnType<typeof dbListNilai>> = [];
+    let capaianRows: Array<{siswa_id: string; mapel_id: string; deskripsi_capaian: string}> = [];
     if (isAdminOrPanitia(user)) {
-      [siswaRows, nilaiRows] = await Promise.all([dbListSiswa(), dbListNilai()]);
+      const [sRows, nRows, cRes] = await Promise.all([
+        dbListSiswa(),
+        dbListNilai(),
+        dbListCapaianSummary(),
+      ]);
+      siswaRows = sRows;
+      nilaiRows = nRows;
+      capaianRows = cRes.rows;
     } else if (user.kelas_wali) {
       siswaRows = await dbListSiswa(user.kelas_wali);
       if (siswaRows.length > 0) {
-        nilaiRows = await dbListNilai({siswaIds: siswaRows.map((s) => s.id)});
+        const sIds = siswaRows.map((s) => s.id);
+        const [nRows, cRes] = await Promise.all([
+          dbListNilai({siswaIds: sIds}),
+          dbListCapaianSummary({siswaIds: sIds}),
+        ]);
+        nilaiRows = nRows;
+        capaianRows = cRes.rows;
       }
     }
 
@@ -1298,6 +1595,13 @@ export function createApiApp(): express.Express {
       nilaiIndex.set(`${n.siswa_id}|${n.mapel_id}`, {sas: n.sas, rt: n.rt, rph: n.rph});
     }
 
+    const capaianFilledSet = new Set<string>();
+    for (const c of capaianRows) {
+      if (c.deskripsi_capaian.trim().length > 0) {
+        capaianFilledSet.add(`${c.siswa_id}|${c.mapel_id}`);
+      }
+    }
+
     const cells: CompletenessCell[] = [];
     for (const k of visibleKelas) {
       const sIds = siswaByKelas.get(k.nama) || [];
@@ -1306,6 +1610,7 @@ export function createApiApp(): express.Express {
         let sasTerisi = 0;
         let nilaiAkhirTerisi = 0;
         let terisi = 0;
+        let capaianTerisi = 0;
         for (const sid of sIds) {
           const val = nilaiIndex.get(`${sid}|${m.id}`);
           const sas = val?.sas ?? null;
@@ -1323,6 +1628,9 @@ export function createApiApp(): express.Express {
           if (isInputLengkap(sas, rt, rph, m.hanya_sas)) {
             terisi++;
           }
+          if (capaianFilledSet.has(`${sid}|${m.id}`)) {
+            capaianTerisi++;
+          }
         }
         cells.push({
           kelas: k.nama,
@@ -1337,6 +1645,8 @@ export function createApiApp(): express.Express {
           belum: Math.max(0, sIds.length - terisi),
           lengkap: sIds.length > 0 && terisi === sIds.length,
           guru_names: guruByCell.get(`${k.nama}|${m.id}`) || [],
+          tp_count: tpRes.counts.get(`${k.nama}|${m.id}`) || 0,
+          capaian_terisi: capaianTerisi,
         });
       }
     }
@@ -1356,8 +1666,14 @@ export function createApiApp(): express.Express {
     if (typeof req.body?.input_dibuka === 'boolean') {
       updates.input_dibuka = req.body.input_dibuka;
     }
+    if (typeof req.body?.input_cp_tp_dibuka === 'boolean') {
+      updates.input_cp_tp_dibuka = req.body.input_cp_tp_dibuka;
+    }
     if (typeof req.body?.menu_rapor_aktif === 'boolean') {
       updates.menu_rapor_aktif = req.body.menu_rapor_aktif;
+    }
+    if (typeof req.body?.template_massal_aktif === 'boolean') {
+      updates.template_massal_aktif = req.body.template_massal_aktif;
     }
     if (typeof req.body?.nama_sekolah === 'string' && req.body.nama_sekolah.trim()) {
       updates.nama_sekolah = req.body.nama_sekolah.trim().slice(0, 120);
@@ -1419,6 +1735,71 @@ export function createApiApp(): express.Express {
     if (typeof req.body?.nip_kepsek === 'string') {
       updates.nip_kepsek = req.body.nip_kepsek.trim().slice(0, 60);
     }
+    if (req.body?.konversi_program && typeof req.body.konversi_program === 'object') {
+      const rawK = req.body.konversi_program as Record<string, unknown>;
+      const rawAturan = Array.isArray(rawK.aturan) ? rawK.aturan : [];
+      const seenMin = new Set<number>();
+      for (const item of rawAturan) {
+        if (!item || typeof item !== 'object') {
+          res.status(400).json({error: 'Format baris aturan konversi tidak valid.'});
+          return;
+        }
+        const rec = item as Record<string, unknown>;
+        const minNum = Number(rec.min);
+        const pred = String(rec.predikat ?? '').trim();
+        if (!Number.isFinite(minNum) || !Number.isInteger(minNum) || minNum < 0 || minNum > 100) {
+          res.status(400).json({error: 'Nilai minimal konversi harus bilangan bulat 0 sampai 100.'});
+          return;
+        }
+        if (!pred) {
+          res.status(400).json({error: 'Nama predikat pada setiap baris aturan konversi wajib diisi.'});
+          return;
+        }
+        if (seenMin.has(minNum)) {
+          res.status(400).json({error: `Terdapat nilai minimal duplikat (${minNum}) pada aturan konversi.`});
+          return;
+        }
+        seenMin.add(minNum);
+      }
+      if (rawAturan.length === 0) {
+        res.status(400).json({error: 'Minimal harus ada 1 baris aturan konversi.'});
+        return;
+      }
+
+      const normalized = normalizeKonversiConfig(rawK);
+      if (normalized.sumber_mapel_id) {
+        const mapelCheck = await dbGetMapelById(normalized.sumber_mapel_id);
+        if (mapelCheck) {
+          normalized.sumber_mapel_nama = mapelCheck.nama;
+        } else {
+          delete normalized.sumber_mapel_id;
+        }
+      }
+      updates.konversi_program = normalized;
+    }
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'waha_groups')) {
+      const rawGroups = req.body?.waha_groups;
+      if (!Array.isArray(rawGroups)) {
+        res.status(400).json({error: 'Format daftar grup WA tidak valid.'});
+        return;
+      }
+      if (rawGroups.length > 60) {
+        res.status(400).json({error: 'Maksimal 60 grup WhatsApp dapat disimpan.'});
+        return;
+      }
+      for (let idx = 0; idx < rawGroups.length; idx++) {
+        const g = rawGroups[idx] as Record<string, unknown> | null;
+        const nama = String(g?.nama ?? '').trim();
+        const chatId = String(g?.chat_id ?? '').trim();
+        if (!nama || !chatId) {
+          res.status(400).json({
+            error: `Baris grup ke-${idx + 1}: Nama grup dan ID Grup/Target WhatsApp wajib diisi.`,
+          });
+          return;
+        }
+      }
+      updates.waha_groups = normalizeWahaGroups(rawGroups);
+    }
 
     const updated = await dbUpdatePengaturan(updates);
     res.json({pengaturan: updated});
@@ -1461,6 +1842,17 @@ export function createApiApp(): express.Express {
     res.json({kelas});
   });
 
+  app.post('/api/admin/kelas/reorder', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
+    const rawIds = req.body?.ordered_ids;
+    if (!Array.isArray(rawIds) || rawIds.length === 0) {
+      res.status(400).json({error: 'Daftar urutan kelas tidak valid.'});
+      return;
+    }
+    const orderedIds = rawIds.map((id: unknown) => String(id || '').trim()).filter(Boolean);
+    await dbReorderKelas(orderedIds);
+    res.json({ok: true});
+  });
+
   app.delete('/api/admin/kelas/:id', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const result = await dbDeleteOrArchiveKelas(req.params.id);
     res.json(result);
@@ -1468,12 +1860,14 @@ export function createApiApp(): express.Express {
 
   // Dynamic Mapel CRUD & KKM
   app.get('/api/admin/mapel', requireAuth, requireAdminRead, async (_req: AuthedRequest, res) => {
-    const mapel = await dbListMapel(false);
-    res.json({mapel});
+    const {rows, migration_required} = await dbListMapelWithMeta(false);
+    res.json({mapel: rows, migration_required});
   });
 
   app.post('/api/admin/mapel', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const nama = String(req.body?.nama || '').trim();
+    const namaRapor =
+      typeof req.body?.nama_rapor === 'string' ? req.body.nama_rapor.trim() : undefined;
     const urutan = Number.isFinite(Number(req.body?.urutan)) ? Number(req.body.urutan) : 99;
     const kkmParsed = parseScoreValue(req.body?.kkm ?? 75);
     const hanyaSas = Boolean(req.body?.hanya_sas);
@@ -1489,6 +1883,7 @@ export function createApiApp(): express.Express {
 
     const mapel = await dbUpsertMapel({
       nama,
+      ...(namaRapor !== undefined ? {nama_rapor: namaRapor} : {}),
       urutan,
       kkm: kkmParsed.value,
       hanya_sas: hanyaSas,
@@ -1500,6 +1895,9 @@ export function createApiApp(): express.Express {
     const updates: Partial<MapelItem> = {};
     if (typeof req.body?.nama === 'string' && req.body.nama.trim()) {
       updates.nama = req.body.nama.trim();
+    }
+    if (typeof req.body?.nama_rapor === 'string') {
+      updates.nama_rapor = req.body.nama_rapor.trim();
     }
     if (Number.isFinite(Number(req.body?.urutan))) {
       updates.urutan = Number(req.body.urutan);
@@ -1522,6 +1920,17 @@ export function createApiApp(): express.Express {
     res.json({mapel});
   });
 
+  app.post('/api/admin/mapel/reorder', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
+    const rawIds = req.body?.ordered_ids;
+    if (!Array.isArray(rawIds) || rawIds.length === 0) {
+      res.status(400).json({error: 'Daftar urutan mata pelajaran tidak valid.'});
+      return;
+    }
+    const orderedIds = rawIds.map((id: unknown) => String(id || '').trim()).filter(Boolean);
+    await dbReorderMapel(orderedIds);
+    res.json({ok: true});
+  });
+
   app.delete('/api/admin/mapel/:id', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const result = await dbDeleteOrArchiveMapel(req.params.id);
     res.json(result);
@@ -1529,14 +1938,16 @@ export function createApiApp(): express.Express {
 
   // Admin: Manage Guru, Panitia & Admin Profiles
   app.get('/api/admin/profiles', requireAuth, requireAdminRead, async (_req: AuthedRequest, res) => {
-    const all = await dbListProfiles(false);
+    const {rows, migration_required} = await dbListProfilesWithMeta(false);
     res.json({
-      profiles: all.map(({pin_hash: _ignored, ...rest}) => rest),
+      profiles: rows.map(({pin_hash: _ignored, ...rest}) => rest),
+      migration_required,
     });
   });
 
   app.post('/api/admin/profiles', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const nama = String(req.body?.nama || '').trim();
+    const nip = typeof req.body?.nip === 'string' ? req.body.nip.trim() : undefined;
     const rawRole = String(req.body?.role || '').trim().toLowerCase();
     const role: UserRole = rawRole === 'admin' ? 'admin' : rawRole === 'panitia' ? 'panitia' : 'guru';
     const kelasWali = req.body?.kelas_wali ? String(req.body.kelas_wali).trim() : null;
@@ -1554,6 +1965,7 @@ export function createApiApp(): express.Express {
 
     const profile = await dbCreateProfile({
       nama,
+      ...(nip !== undefined ? {nip} : {}),
       role,
       kelas_wali: kelasWali || null,
       nomor_wa: nomorWa,
@@ -1567,6 +1979,9 @@ export function createApiApp(): express.Express {
 
     if (typeof req.body?.nama === 'string' && req.body.nama.trim()) {
       updates.nama = req.body.nama.trim();
+    }
+    if (typeof req.body?.nip === 'string') {
+      updates.nip = req.body.nip.trim();
     }
     if (req.body?.role === 'admin' || req.body?.role === 'guru' || req.body?.role === 'panitia') {
       updates.role = req.body.role;
@@ -1711,6 +2126,9 @@ export function createApiApp(): express.Express {
     }
     if (typeof req.body?.kelas === 'string' && req.body.kelas.trim()) {
       updates.kelas = req.body.kelas.trim();
+    }
+    if (typeof req.body?.nisn === 'string') {
+      updates.nisn = normalizeNisn(req.body.nisn).slice(0, 40);
     }
     if (typeof req.body?.aktif === 'boolean') {
       updates.aktif = req.body.aktif;
@@ -2185,6 +2603,8 @@ export function createApiApp(): express.Express {
     for (let idx = 0; idx < rows.length; idx++) {
       const r = rows[idx];
       const nama = String(r?.nama || '').trim();
+      const hasNip = typeof r?.nip === 'string';
+      const nip = hasNip ? r.nip.trim() : undefined;
       const nomorWa = normalizeWaNumber(String(r?.nomor_wa || ''));
       const pinAwal = String(r?.pin_awal || '').trim();
       const rawRole = String(r?.role || '').trim().toLowerCase();
@@ -2209,6 +2629,7 @@ export function createApiApp(): express.Express {
         }
         const inserted = await dbCreateProfile({
           nama,
+          ...(nip !== undefined ? {nip} : {}),
           role,
           kelas_wali: kelasWali,
           nomor_wa: nomorWa,
@@ -2218,6 +2639,7 @@ export function createApiApp(): express.Express {
         created++;
       } else {
         const updatePayload: Record<string, unknown> = {
+          ...(nip !== undefined ? {nip} : {}),
           role,
           kelas_wali: kelasWali,
           nomor_wa: nomorWa,
@@ -2319,6 +2741,8 @@ export function createApiApp(): express.Express {
     for (let idx = 0; idx < rows.length; idx++) {
       const r = rows[idx];
       const nama = String(r?.nama || '').trim();
+      const hasNamaRapor = typeof r?.nama_rapor === 'string';
+      const namaRapor = hasNamaRapor ? r.nama_rapor.trim() : undefined;
       if (!nama) {
         errors.push(`Baris ${idx + 1}: Nama mata pelajaran kosong.`);
         continue;
@@ -2357,6 +2781,7 @@ export function createApiApp(): express.Express {
           continue;
         }
         const saved = await dbUpdateMapel(existing.id, {
+          ...(namaRapor !== undefined ? {nama_rapor: namaRapor} : {}),
           kkm: kkmParsed.value,
           hanya_sas: hanyaSas,
           urutan,
@@ -2367,6 +2792,7 @@ export function createApiApp(): express.Express {
       } else {
         const saved = await dbUpsertMapel({
           nama,
+          ...(namaRapor !== undefined ? {nama_rapor: namaRapor} : {}),
           urutan,
           kkm: kkmParsed.value,
           hanya_sas: hanyaSas,
@@ -2640,6 +3066,985 @@ export function createApiApp(): express.Express {
     res.json({logs});
   });
 
+  // ================== WALI KELAS & ADMIN: WHATSAPP REMINDER & IMAGE SHARE ==================
+
+  function canManageClassWa(user: SessionUser, kelas: string): boolean {
+    if (!kelas) return false;
+    if (user.role === 'admin') return true;
+    if (user.role === 'guru' && user.kelas_wali && user.kelas_wali === kelas) return true;
+    return false;
+  }
+
+  app.get('/api/wali/waha/reminder-preview', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const requestedKelas = String(req.query.kelas || user.kelas_wali || '').trim();
+    if (!canManageClassWa(user, requestedKelas)) {
+      res.status(403).json({
+        error: 'Hanya Wali Kelas yang bersangkutan atau Admin yang dapat mengirim pengingat WhatsApp kelas ini.',
+      });
+      return;
+    }
+
+    const [pengaturan, profiles, mapelRows, siswaRows, mappings] = await Promise.all([
+      dbGetPengaturan(),
+      dbListProfiles(true),
+      dbListMapel(true),
+      dbListSiswa(requestedKelas, true),
+      dbListGuruMapel(),
+    ]);
+
+    const sIds = siswaRows.map((s) => s.id);
+    const [nilaiRows, capaianRes] =
+      sIds.length > 0
+        ? await Promise.all([
+            dbListNilai({siswaIds: sIds}),
+            dbListCapaianSummary({siswaIds: sIds}),
+          ])
+        : [[], {rows: [], migration_required: false}];
+
+    const nilaiIndex = new Map<string, {sas: number | null; rt: number | null; rph: number | null}>();
+    for (const n of nilaiRows) {
+      nilaiIndex.set(`${n.siswa_id}|${n.mapel_id}`, {sas: n.sas, rt: n.rt, rph: n.rph});
+    }
+
+    const capaianFilledSet = new Set<string>();
+    for (const c of capaianRes.rows) {
+      if (c.deskripsi_capaian.trim().length > 0) {
+        capaianFilledSet.add(`${c.siswa_id}|${c.mapel_id}`);
+      }
+    }
+
+    const mappingsForClass = new Map<string, string[]>();
+    for (const gm of mappings) {
+      if (gm.kelas !== requestedKelas) continue;
+      const list = mappingsForClass.get(gm.mapel_id) || [];
+      if (!list.includes(gm.guru_id)) list.push(gm.guru_id);
+      mappingsForClass.set(gm.mapel_id, list);
+    }
+
+    const incompleteByGuru = new Map<string, WaliReminderMapelItem[]>();
+    const unmappedMapels: WaliReminderPreviewResponse['unmapped_mapels'] = [];
+
+    const cpTpAktif = pengaturan.input_cp_tp_dibuka ?? true;
+
+    for (const m of mapelRows) {
+      if (m.hanya_sas || sIds.length === 0) continue;
+      let rtRphTerisi = 0;
+      let capaianTerisi = 0;
+      for (const sid of sIds) {
+        const val = nilaiIndex.get(`${sid}|${m.id}`);
+        if (val && val.rt !== null && val.rph !== null) {
+          rtRphTerisi++;
+        }
+        if (cpTpAktif && capaianFilledSet.has(`${sid}|${m.id}`)) {
+          capaianTerisi++;
+        }
+      }
+      const kurangRtRph = Math.max(0, sIds.length - rtRphTerisi);
+      const kurangCapaian = cpTpAktif ? Math.max(0, sIds.length - capaianTerisi) : 0;
+      if (kurangRtRph === 0 && kurangCapaian === 0) continue;
+
+      const guruIds = mappingsForClass.get(m.id) || [];
+      if (guruIds.length === 0) {
+        unmappedMapels.push({
+          mapel_id: m.id,
+          mapel_nama: m.nama,
+          kurang_rt_rph: kurangRtRph,
+          kurang_capaian: kurangCapaian,
+        });
+        continue;
+      }
+
+      const item: WaliReminderMapelItem = {
+        mapel_id: m.id,
+        mapel_nama: m.nama,
+        total_siswa: sIds.length,
+        rt_rph_terisi: rtRphTerisi,
+        capaian_terisi: capaianTerisi,
+        kurang_rt_rph: kurangRtRph,
+        kurang_capaian: kurangCapaian,
+      };
+      for (const gid of guruIds) {
+        const list = incompleteByGuru.get(gid) || [];
+        list.push(item);
+        incompleteByGuru.set(gid, list);
+      }
+    }
+
+    const senderLabel =
+      user.role === 'guru' && user.kelas_wali
+        ? `Wali Kelas ${requestedKelas} (${user.nama})`
+        : `Admin / Wali Kelas ${requestedKelas}`;
+
+    const recipients: WaliReminderTeacherItem[] = [];
+    for (const p of profiles) {
+      const items = incompleteByGuru.get(p.id);
+      if (!items || items.length === 0) continue;
+      const lines = items.map((it) => {
+        const parts: string[] = [];
+        if (it.kurang_rt_rph > 0) {
+          parts.push(`RT/RPH (${it.rt_rph_terisi}/${it.total_siswa})`);
+        }
+        if (it.kurang_capaian > 0) {
+          parts.push(`Capaian TP (${it.capaian_terisi}/${it.total_siswa})`);
+        }
+        return `• *${it.mapel_nama}*: belum lengkap ${parts.join(' & ')}`;
+      });
+
+      const pesan =
+        `Assalamu'alaikum ${p.nama},\n` +
+        `Mohon izin mengingatkan kelengkapan nilai kelas *${requestedKelas}* (${pengaturan.judul_sumatif} - ${pengaturan.nama_sekolah}):\n\n` +
+        `${lines.join('\n')}\n\n` +
+        `Mohon bantuannya segera dilengkapi di aplikasi ${pengaturan.nama_app}. Terima kasih.\n` +
+        `— ${senderLabel}`;
+
+      recipients.push({
+        penerima_id: p.id,
+        penerima_nama: p.nama,
+        role: p.role,
+        nomor_wa: p.nomor_wa || '',
+        has_rt_rph_kurang: items.some((it) => it.kurang_rt_rph > 0),
+        has_capaian_kurang: items.some((it) => it.kurang_capaian > 0),
+        items,
+        pesan,
+        selected: Boolean(p.nomor_wa),
+      });
+    }
+
+    recipients.sort((a, b) => a.penerima_nama.localeCompare(b.penerima_nama));
+
+    const payload: WaliReminderPreviewResponse = {
+      kelas: requestedKelas,
+      waha_function_name: pengaturan.waha_function_name || getDefaultWahaFunctionName(),
+      waha_groups: pengaturan.waha_groups || [],
+      recipients,
+      unmapped_mapels: unmappedMapels,
+    };
+
+    res.json(payload);
+  });
+
+  app.post('/api/wali/waha/send-reminder', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const kelas = String(req.body?.kelas || '').trim();
+    if (!canManageClassWa(user, kelas)) {
+      res.status(403).json({
+        error: 'Hanya Wali Kelas yang bersangkutan atau Admin yang dapat mengirim pengingat kelas ini.',
+      });
+      return;
+    }
+
+    const rawRecipients = Array.isArray(req.body?.recipients) ? req.body.recipients : [];
+    if (rawRecipients.length === 0) {
+      res.status(400).json({error: 'Pilih minimal satu guru penerima.'});
+      return;
+    }
+    if (rawRecipients.length > 50) {
+      res.status(400).json({error: 'Maksimal 50 penerima dalam satu kali pengiriman.'});
+      return;
+    }
+
+    const pengaturan = await dbGetPengaturan();
+    const fnName = pengaturan.waha_function_name || getDefaultWahaFunctionName();
+    const supabase = getSupabaseAdmin();
+
+    const results: Array<{
+      penerima_id: string | null;
+      penerima_nama: string;
+      nomor_wa: string;
+      status: 'terkirim' | 'gagal';
+      error_detail: string | null;
+    }> = [];
+
+    for (const item of rawRecipients) {
+      const penerimaId = item?.penerima_id ? String(item.penerima_id) : null;
+      const penerimaNama = String(item?.penerima_nama || 'Guru').slice(0, 120);
+      const nomorWa = String(item?.nomor_wa || '').trim();
+      const pesan = String(item?.pesan || '').trim().slice(0, 4000);
+
+      if (!nomorWa || !pesan) {
+        results.push({
+          penerima_id: penerimaId,
+          penerima_nama: penerimaNama,
+          nomor_wa: nomorWa,
+          status: 'gagal',
+          error_detail: !nomorWa ? 'Nomor WA guru masih kosong.' : 'Isi pesan kosong.',
+        });
+        continue;
+      }
+
+      const sent = await sendWahaViaSupabaseEdge(supabase, nomorWa, pesan, fnName);
+      const status = sent.ok ? 'terkirim' : 'gagal';
+      const errorDetail = sent.ok ? null : sent.error || 'Gagal mengirim pesan';
+
+      await dbInsertWaLog({
+        tipe: 'pengingat',
+        penerima_id: penerimaId,
+        penerima_nama: `${penerimaNama} (Kelas ${kelas})`,
+        nomor_wa: normalizeWaNumber(nomorWa) || nomorWa,
+        pesan,
+        status,
+        error_detail: errorDetail,
+        dikirim_oleh: user.id,
+      });
+
+      results.push({
+        penerima_id: penerimaId,
+        penerima_nama: penerimaNama,
+        nomor_wa: normalizeWaNumber(nomorWa) || nomorWa,
+        status,
+        error_detail: errorDetail,
+      });
+    }
+
+    res.json({results});
+  });
+
+  app.post('/api/wali/waha/send-image', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const kelas = String(req.body?.kelas || '').trim();
+    if (!canManageClassWa(user, kelas)) {
+      res.status(403).json({
+        error: 'Hanya Wali Kelas yang bersangkutan atau Admin yang dapat membagikan rekap kelas ini.',
+      });
+      return;
+    }
+
+    const target = String(req.body?.target || '').trim();
+    const targetNama = String(req.body?.target_nama || target).trim().slice(0, 120);
+    const caption = String(req.body?.caption || '').trim().slice(0, 2000);
+    const imageDataUrl = String(req.body?.image_data_url || '').trim();
+    const rawFilename = String(req.body?.filename || `rekap-kelas-${kelas}.png`).trim();
+    const safeFilename =
+      rawFilename.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 80) || 'rekap-kelas.png';
+
+    if (!target) {
+      res.status(400).json({error: 'Pilih grup WhatsApp atau masukkan nomor/ID tujuan.'});
+      return;
+    }
+    if (!/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(imageDataUrl)) {
+      res.status(400).json({error: 'Format gambar rekap tidak valid.'});
+      return;
+    }
+    if (imageDataUrl.length > 3_500_000) {
+      res.status(400).json({error: 'Ukuran gambar terlalu besar untuk dikirim via WhatsApp.'});
+      return;
+    }
+
+    const pengaturan = await dbGetPengaturan();
+    const fnName = pengaturan.waha_function_name || getDefaultWahaFunctionName();
+    const supabase = getSupabaseAdmin();
+
+    const sent = await sendWahaViaSupabaseEdge(supabase, target, caption, fnName, {
+      file: {
+        mimetype: 'image/png',
+        filename: safeFilename,
+        data: imageDataUrl,
+      },
+      filename: safeFilename,
+    });
+
+    const status = sent.ok ? 'terkirim' : 'gagal';
+    const errorDetail = sent.ok ? null : sent.error || 'Gagal mengirim gambar ke WhatsApp';
+
+    await dbInsertWaLog({
+      tipe: 'ringkasan',
+      penerima_id: null,
+      penerima_nama: `${targetNama} (Kelas ${kelas})`,
+      nomor_wa: normalizeWaNumber(target) || target,
+      pesan: `[Gambar ${safeFilename}]${caption ? ` ${caption}` : ''}`.slice(0, 1500),
+      status,
+      error_detail: errorDetail,
+      dikirim_oleh: user.id,
+    });
+
+    if (!sent.ok) {
+      res.status(502).json({
+        ok: false,
+        target: normalizeWaNumber(target) || target,
+        error: errorDetail,
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      target: normalizeWaNumber(target) || target,
+    });
+  });
+
+  // ================== ADMIN: PROGRAM UNGGULAN & PEMETAAN KELAS ==================
+
+  const normalizeProgramName = (raw: unknown): RaporProgramNama | null => {
+    const val = String(raw ?? '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!val) return null;
+    if (val === 'kitab kuning' || val === 'kitab' || val === 'kk') return 'Kitab Kuning';
+    if (val === 'tahfizh' || val === 'tahfidz' || val === 'tahfiz') return 'Tahfizh';
+    if (val === 'kanvas' || val === 'canvas') return 'KANVAS';
+    return null;
+  };
+
+  app.get('/api/admin/program-kelas', requireAuth, requireAdminRead, async (_req: AuthedRequest, res) => {
+    const bundle = await dbListProgramKelas(false);
+    res.json({program_kelas: bundle.rows, migration_required: bundle.migration_required});
+  });
+
+  app.post('/api/admin/program-kelas', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
+    const program = normalizeProgramName(req.body?.program);
+    const nama = String(req.body?.nama || '').trim().slice(0, 80);
+    const urutan = Number.isFinite(Number(req.body?.urutan)) ? Math.max(1, Math.round(Number(req.body.urutan))) : 1;
+
+    if (!program) {
+      res.status(400).json({error: 'Program harus Kitab Kuning, Tahfizh, atau KANVAS.'});
+      return;
+    }
+    if (!nama) {
+      res.status(400).json({error: 'Nama kelas program wajib diisi.'});
+      return;
+    }
+
+    const saved = await dbUpsertProgramKelas(program, nama, urutan);
+    res.json({program_kelas: saved});
+  });
+
+  app.patch('/api/admin/program-kelas/:id', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
+    const updates: Partial<ProgramKelasItem> = {};
+    if (req.body?.program !== undefined) {
+      const program = normalizeProgramName(req.body.program);
+      if (!program) {
+        res.status(400).json({error: 'Program harus Kitab Kuning, Tahfizh, atau KANVAS.'});
+        return;
+      }
+      updates.program = program;
+    }
+    if (typeof req.body?.nama === 'string' && req.body.nama.trim()) {
+      updates.nama = req.body.nama.trim().slice(0, 80);
+    }
+    if (Number.isFinite(Number(req.body?.urutan))) {
+      updates.urutan = Math.max(1, Math.round(Number(req.body.urutan)));
+    }
+    if (typeof req.body?.aktif === 'boolean') {
+      updates.aktif = req.body.aktif;
+    }
+
+    const saved = await dbUpdateProgramKelas(req.params.id, updates);
+    res.json({program_kelas: saved});
+  });
+
+  app.post(
+    '/api/admin/program-kelas/reorder',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthedRequest, res) => {
+      const program = normalizeProgramName(req.body?.program);
+      const rawIds = req.body?.ordered_ids;
+      if (!program) {
+        res.status(400).json({error: 'Program harus Kitab Kuning, Tahfizh, atau KANVAS.'});
+        return;
+      }
+      if (!Array.isArray(rawIds) || rawIds.length === 0) {
+        res.status(400).json({error: 'Daftar urutan kelas program tidak valid.'});
+        return;
+      }
+      const orderedIds = rawIds.map((id: unknown) => String(id || '').trim()).filter(Boolean);
+      await dbReorderProgramKelas(program, orderedIds);
+      res.json({ok: true});
+    }
+  );
+
+  app.delete('/api/admin/program-kelas/:id', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
+    const result = await dbDeleteOrArchiveProgramKelas(req.params.id);
+    res.json(result);
+  });
+
+  app.get('/api/admin/mentor-kanvas', requireAuth, requireAdminRead, async (_req: AuthedRequest, res) => {
+    const [mentorBundle, profiles, pkBundle] = await Promise.all([
+      dbListMentorKanvas(),
+      dbListProfiles(false),
+      dbListProgramKelas(false),
+    ]);
+    const profMap = new Map(profiles.map((p) => [p.id, p]));
+    const pkMap = new Map(pkBundle.rows.map((pk) => [pk.id, pk]));
+    const mappings: MentorKanvasMapping[] = mentorBundle.rows
+      .map((r) => ({
+        id: r.id,
+        mentor_id: r.mentor_id,
+        mentor_nama: profMap.get(r.mentor_id)?.nama || 'Akun tidak ditemukan',
+        program_kelas_id: r.program_kelas_id,
+        kelas_program: pkMap.get(r.program_kelas_id)?.nama || 'Kelas dihapus',
+      }))
+      .sort(
+        (a, b) =>
+          a.kelas_program.localeCompare(b.kelas_program) ||
+          a.mentor_nama.localeCompare(b.mentor_nama)
+      );
+
+    res.json({
+      mappings,
+      migration_required: mentorBundle.migration_required || pkBundle.migration_required,
+    });
+  });
+
+  app.post('/api/admin/mentor-kanvas', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
+    const mentorId = String(req.body?.mentor_id || '').trim();
+    const programKelasId = String(req.body?.program_kelas_id || '').trim();
+    if (!mentorId || !programKelasId) {
+      res.status(400).json({error: 'Pilih akun mentor dan kelas KANVAS.'});
+      return;
+    }
+
+    const [profile, pkBundle] = await Promise.all([
+      dbFindProfileById(mentorId),
+      dbListProgramKelas(true),
+    ]);
+    if (!profile || !profile.aktif) {
+      res.status(400).json({error: 'Mentor harus berasal dari akun aktif (Guru, Panitia, atau Admin).'});
+      return;
+    }
+    const pk = pkBundle.rows.find((item) => item.id === programKelasId && item.program === 'KANVAS');
+    if (!pk) {
+      res.status(400).json({error: 'Kelas KANVAS aktif tidak ditemukan.'});
+      return;
+    }
+
+    const saved = await dbCreateMentorKanvas(mentorId, programKelasId);
+    const mapping: MentorKanvasMapping = {
+      id: saved.id,
+      mentor_id: saved.mentor_id,
+      mentor_nama: profile.nama,
+      program_kelas_id: saved.program_kelas_id,
+      kelas_program: pk.nama,
+    };
+    res.json({mapping});
+  });
+
+  app.delete('/api/admin/mentor-kanvas/:id', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
+    await dbDeleteMentorKanvas(req.params.id);
+    res.json({deleted: true});
+  });
+
+  app.post('/api/admin/import/program-kelas', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
+    const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+    if (rows.length === 0) {
+      res.status(400).json({error: 'Tidak ada baris kelas program untuk diimpor.'});
+      return;
+    }
+
+    const dedup = new Map<string, {program: RaporProgramNama; nama: string; urutan: number}>();
+    const errors: string[] = [];
+
+    for (let idx = 0; idx < rows.length; idx++) {
+      const r = rows[idx];
+      const program = normalizeProgramName(r?.program);
+      const nama = String(r?.nama || '').trim().slice(0, 80);
+      const urutanNum = Number(r?.urutan);
+      const urutan = Number.isFinite(urutanNum) && urutanNum > 0 ? Math.round(urutanNum) : idx + 1;
+
+      if (!program) {
+        errors.push(`Baris ${idx + 1}: Program "${String(r?.program || '')}" tidak dikenali (gunakan Kitab Kuning, Tahfizh, atau KANVAS).`);
+        continue;
+      }
+      if (!nama) {
+        errors.push(`Baris ${idx + 1}: Nama kelas program kosong.`);
+        continue;
+      }
+      dedup.set(`${program}|${normalizeName(nama)}`, {program, nama, urutan});
+    }
+
+    const items = Array.from(dedup.values());
+    const saved = await dbBatchUpsertProgramKelas(items);
+    res.json({upserted: saved.length, errors});
+  });
+
+  app.get('/api/admin/program-siswa', requireAuth, requireAdminRead, async (req: AuthedRequest, res) => {
+    const kelas = typeof req.query.kelas === 'string' ? req.query.kelas.trim() : '';
+    const [studentBundle, progBundle, pkBundle] = await Promise.all([
+      dbListSiswaIdentitas(kelas || undefined, true),
+      dbListAllRaporProgram(),
+      dbListProgramKelas(true),
+    ]);
+
+    const studentIds = new Set(studentBundle.rows.map((s) => s.id));
+    res.json({
+      students: studentBundle.rows,
+      program_siswa: progBundle.rows.filter((p) => studentIds.has(p.siswa_id)),
+      program_kelas: pkBundle.rows,
+      migration_required:
+        studentBundle.migration_required || progBundle.migration_required || pkBundle.migration_required,
+    });
+  });
+
+  app.put('/api/admin/program-siswa/batch', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    if (items.length === 0) {
+      res.status(400).json({error: 'Tidak ada perubahan pemetaan siswa untuk disimpan.'});
+      return;
+    }
+
+    const activeSiswa = await dbListSiswa(undefined, true);
+    const activeIds = new Set(activeSiswa.map((s) => s.id));
+
+    const payloads: Array<{
+      siswa_id: string;
+      kategori: 'utama' | 'kanvas';
+      program: RaporProgramNama;
+      kelas_program: string;
+    }> = [];
+    const touchedSiswaIds = new Set<string>();
+
+    for (const item of items) {
+      const siswaId = String(item?.siswa_id || '').trim();
+      if (!siswaId || !activeIds.has(siswaId)) continue;
+      const rawUtamaProg = normalizeProgramName(item?.utama_program);
+      if (rawUtamaProg !== 'Kitab Kuning' && rawUtamaProg !== 'Tahfizh') {
+        res.status(400).json({error: 'Program utama siswa harus Kitab Kuning atau Tahfizh.'});
+        return;
+      }
+      const utamaKelas = String(item?.utama_kelas ?? '').trim().slice(0, 80);
+      const kanvasKelas = String(item?.kanvas_kelas ?? '').trim().slice(0, 80);
+      payloads.push(
+        {
+          siswa_id: siswaId,
+          kategori: 'utama',
+          program: rawUtamaProg,
+          kelas_program: utamaKelas,
+        },
+        {
+          siswa_id: siswaId,
+          kategori: 'kanvas',
+          program: 'KANVAS',
+          kelas_program: kanvasKelas,
+        }
+      );
+      touchedSiswaIds.add(siswaId);
+    }
+
+    if (payloads.length === 0) {
+      res.status(400).json({error: 'Tidak ada siswa aktif yang valid untuk disimpan.'});
+      return;
+    }
+
+    await dbBatchUpsertRaporProgramMappings(payloads, req.user!.id);
+    res.json({saved: touchedSiswaIds.size});
+  });
+
+  app.put('/api/admin/program-siswa/:siswaId', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
+    const siswa = await dbFindSiswaById(req.params.siswaId);
+    if (!siswa) {
+      res.status(404).json({error: 'Siswa tidak ditemukan.'});
+      return;
+    }
+
+    const rawUtamaProg = normalizeProgramName(req.body?.utama_program);
+    if (rawUtamaProg !== 'Kitab Kuning' && rawUtamaProg !== 'Tahfizh') {
+      res.status(400).json({error: 'Program utama siswa harus Kitab Kuning atau Tahfizh.'});
+      return;
+    }
+
+    const utamaKelas = String(req.body?.utama_kelas ?? '').trim().slice(0, 80);
+    const kanvasKelas = String(req.body?.kanvas_kelas ?? '').trim().slice(0, 80);
+
+    await dbBatchUpsertRaporProgramMappings(
+      [
+        {
+          siswa_id: siswa.id,
+          kategori: 'utama',
+          program: rawUtamaProg,
+          kelas_program: utamaKelas,
+        },
+        {
+          siswa_id: siswa.id,
+          kategori: 'kanvas',
+          program: 'KANVAS',
+          kelas_program: kanvasKelas,
+        },
+      ],
+      req.user!.id
+    );
+
+    const bundle = await dbGetRaporKelasBundle([siswa.id]);
+    res.json({siswa_id: siswa.id, program_unggulan: bundle.program_unggulan});
+  });
+
+  app.post('/api/admin/import/program-siswa', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
+    const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+    const autoCreateKelasProgram = Boolean(req.body?.auto_create_kelas_program ?? true);
+
+    if (rows.length === 0) {
+      res.status(400).json({error: 'Tidak ada baris pemetaan program siswa untuk diimpor.'});
+      return;
+    }
+
+    const [siswaBundle, pkBundle] = await Promise.all([
+      dbListSiswaIdentitas(undefined, false),
+      dbListProgramKelas(false),
+    ]);
+
+    const siswaByNisn = new Map<string, {id: string; nama: string; kelas: string; aktif: boolean}>();
+    const siswaByKelasNama = new Map<string, {id: string; nama: string; kelas: string; aktif: boolean}>();
+    for (const s of siswaBundle.rows) {
+      const cleanNisn = normalizeNisn(s.nisn);
+      if (cleanNisn && !siswaByNisn.has(cleanNisn)) {
+        siswaByNisn.set(cleanNisn, {id: s.id, nama: s.nama, kelas: s.kelas, aktif: s.aktif});
+      }
+      siswaByKelasNama.set(`${s.kelas}|${normalizeName(s.nama)}`, {
+        id: s.id,
+        nama: s.nama,
+        kelas: s.kelas,
+        aktif: s.aktif,
+      });
+    }
+
+    const existingPkSet = new Set(
+      pkBundle.rows.map((pk) => `${pk.program}|${normalizeName(pk.nama)}`)
+    );
+    const newProgramClasses = new Map<
+      string,
+      {program: RaporProgramNama; nama: string; urutan: number}
+    >();
+    const nextOrderByProgram: Record<RaporProgramNama, number> = {
+      'Kitab Kuning':
+        pkBundle.rows.filter((p) => p.program === 'Kitab Kuning').reduce((m, p) => Math.max(m, p.urutan), 0) + 1,
+      Tahfizh:
+        pkBundle.rows.filter((p) => p.program === 'Tahfizh').reduce((m, p) => Math.max(m, p.urutan), 0) + 1,
+      KANVAS:
+        pkBundle.rows.filter((p) => p.program === 'KANVAS').reduce((m, p) => Math.max(m, p.urutan), 0) + 1,
+    };
+
+    const upsertMap = new Map<
+      string,
+      {
+        siswa_id: string;
+        kategori: 'utama' | 'kanvas';
+        program: RaporProgramNama;
+        kelas_program: string;
+        predikat?: string;
+        keterangan?: string;
+      }
+    >();
+    const touchedSiswaIds = new Set<string>();
+    const reactivateIds = new Set<string>();
+    let matchedByNisn = 0;
+    let matchedByName = 0;
+    const errors: string[] = [];
+
+    for (let idx = 0; idx < rows.length; idx++) {
+      const r = rows[idx];
+      const cleanNisn = normalizeNisn(r?.nisn);
+      const kelas = String(r?.kelas || '').trim();
+      const nama = String(r?.nama || '').trim();
+
+      const byNisn = cleanNisn ? siswaByNisn.get(cleanNisn) : undefined;
+      const byName =
+        kelas && nama ? siswaByKelasNama.get(`${kelas}|${normalizeName(nama)}`) : undefined;
+      const matched = byNisn || byName;
+
+      if (!matched) {
+        errors.push(
+          `Baris ${idx + 1}: Siswa "${nama || '-'}" (NISN: ${cleanNisn || '-'}, Kelas: ${kelas || '-'}) tidak ditemukan di database siswa.`
+        );
+        continue;
+      }
+
+      const rawUtama = String(r?.program_utama || '').trim();
+      const utamaProgram = rawUtama ? normalizeProgramName(rawUtama) : null;
+      if (rawUtama && utamaProgram !== 'Kitab Kuning' && utamaProgram !== 'Tahfizh') {
+        errors.push(
+          `Baris ${idx + 1} (${matched.nama}): Program utama "${rawUtama}" harus Kitab Kuning atau Tahfizh.`
+        );
+        continue;
+      }
+
+      if (byNisn) {
+        matchedByNisn++;
+      } else {
+        matchedByName++;
+      }
+
+      const kelasUtama = String(r?.kelas_utama ?? '').trim().slice(0, 80);
+      const predikatUtama = String(r?.predikat_utama ?? '').trim().slice(0, 80);
+      const ketUtama = String(r?.keterangan_utama ?? '').trim().slice(0, 500);
+
+      const kelasKanvas = String(r?.kelas_kanvas ?? '').trim().slice(0, 80);
+      const predikatKanvas = String(r?.predikat_kanvas ?? '').trim().slice(0, 80);
+      const ketKanvas = String(r?.keterangan_kanvas ?? '').trim().slice(0, 500);
+
+      if (utamaProgram) {
+        if (autoCreateKelasProgram && kelasUtama) {
+          const pkKey = `${utamaProgram}|${normalizeName(kelasUtama)}`;
+          if (!existingPkSet.has(pkKey) && !newProgramClasses.has(pkKey)) {
+            newProgramClasses.set(pkKey, {
+              program: utamaProgram,
+              nama: kelasUtama,
+              urutan: nextOrderByProgram[utamaProgram]++,
+            });
+          }
+        }
+        upsertMap.set(`${matched.id}|utama`, {
+          siswa_id: matched.id,
+          kategori: 'utama',
+          program: utamaProgram,
+          kelas_program: kelasUtama,
+          predikat: predikatUtama || undefined,
+          keterangan: ketUtama || undefined,
+        });
+        touchedSiswaIds.add(matched.id);
+        if (!matched.aktif) reactivateIds.add(matched.id);
+      }
+
+      if (kelasKanvas || predikatKanvas || ketKanvas) {
+        if (autoCreateKelasProgram && kelasKanvas) {
+          const pkKey = `KANVAS|${normalizeName(kelasKanvas)}`;
+          if (!existingPkSet.has(pkKey) && !newProgramClasses.has(pkKey)) {
+            newProgramClasses.set(pkKey, {
+              program: 'KANVAS',
+              nama: kelasKanvas,
+              urutan: nextOrderByProgram.KANVAS++,
+            });
+          }
+        }
+        upsertMap.set(`${matched.id}|kanvas`, {
+          siswa_id: matched.id,
+          kategori: 'kanvas',
+          program: 'KANVAS',
+          kelas_program: kelasKanvas,
+          predikat: predikatKanvas || undefined,
+          keterangan: ketKanvas || undefined,
+        });
+        touchedSiswaIds.add(matched.id);
+        if (!matched.aktif) reactivateIds.add(matched.id);
+      }
+    }
+
+    if (reactivateIds.size > 0) {
+      await dbReactivateSiswaByIds(Array.from(reactivateIds));
+    }
+
+    let createdProgramClasses = 0;
+    if (newProgramClasses.size > 0) {
+      const savedPk = await dbBatchUpsertProgramKelas(Array.from(newProgramClasses.values()));
+      createdProgramClasses = savedPk.length;
+    }
+
+    const payloads = Array.from(upsertMap.values());
+    if (payloads.length > 0) {
+      await dbBatchUpsertRaporProgramMappings(payloads, req.user!.id);
+    }
+
+    res.json({
+      matched_by_nisn: matchedByNisn,
+      matched_by_name: matchedByName,
+      updated_students: touchedSiswaIds.size,
+      created_program_classes: createdProgramClasses,
+      errors,
+    });
+  });
+
+  // ================== MENTOR KANVAS: SHEET INPUT NILAI ==================
+
+  app.get('/api/kanvas/sheet', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const programKelasId = String(req.query.programKelasId || '').trim();
+    if (!programKelasId) {
+      res.status(400).json({error: 'Parameter programKelasId wajib diisi.'});
+      return;
+    }
+
+    const [pengaturan, pkBundle, mentorBundle, profiles, kelasRows, allSiswaRes, progRes] =
+      await Promise.all([
+        dbGetPengaturan(),
+        dbListProgramKelas(true),
+        dbListMentorKanvas(),
+        dbListProfiles(true),
+        dbListKelas(true),
+        dbListSiswaIdentitas(undefined, true),
+        dbListAllRaporProgram(),
+      ]);
+
+    const pk = pkBundle.rows.find((item) => item.id === programKelasId && item.program === 'KANVAS');
+    if (!pk) {
+      res.status(404).json({error: 'Kelas program KANVAS tidak ditemukan.'});
+      return;
+    }
+
+    const isAssignedMentor = mentorBundle.rows.some(
+      (m) => m.program_kelas_id === pk.id && m.mentor_id === user.id
+    );
+    if (!isAdminOrPanitia(user) && !isAssignedMentor) {
+      res.status(403).json({error: 'Anda tidak dipetakan sebagai Mentor untuk kelas KANVAS ini.'});
+      return;
+    }
+
+    const profileMap = new Map(profiles.map((p) => [p.id, p]));
+    const mentorNames = mentorBundle.rows
+      .filter((m) => m.program_kelas_id === pk.id)
+      .map((m) => profileMap.get(m.mentor_id)?.nama)
+      .filter((n): n is string => Boolean(n));
+
+    const kelasOrderMap = new Map(kelasRows.map((k) => [k.nama, k.urutan]));
+    const siswaById = new Map(allSiswaRes.rows.map((s) => [s.id, s]));
+    const targetNameNorm = pk.nama.trim().toLowerCase();
+
+    const rows: KanvasSheetStudentRow[] = [];
+    for (const pr of progRes.rows) {
+      if (pr.kategori !== 'kanvas') continue;
+      if (pr.kelas_program.trim().toLowerCase() !== targetNameNorm) continue;
+      const siswa = siswaById.get(pr.siswa_id);
+      if (!siswa) continue;
+      rows.push({
+        siswa_id: siswa.id,
+        nama: siswa.nama,
+        kelas: siswa.kelas,
+        nisn: siswa.nisn || '',
+        kelas_program: pr.kelas_program,
+        nilai_angka:
+          typeof pr.nilai_angka === 'number' && Number.isFinite(pr.nilai_angka)
+            ? pr.nilai_angka
+            : null,
+        predikat: pr.predikat || '',
+        keterangan: pr.keterangan || '',
+        updated_at: pr.updated_at || null,
+      });
+    }
+
+    rows.sort(
+      (a, b) =>
+        (kelasOrderMap.get(a.kelas) ?? 999) - (kelasOrderMap.get(b.kelas) ?? 999) ||
+        a.kelas.localeCompare(b.kelas) ||
+        a.nama.localeCompare(b.nama)
+    );
+
+    const canEdit =
+      user.role === 'admin'
+        ? true
+        : isAssignedMentor && Boolean(pengaturan.input_dibuka || pengaturan.menu_rapor_aktif);
+    const editReason = canEdit
+      ? undefined
+      : user.role === 'panitia' && !isAssignedMentor
+        ? 'Peran Panitia bersifat hanya-baca di kelas KANVAS yang tidak Anda ampu.'
+        : !isAssignedMentor
+          ? 'Anda tidak dipetakan sebagai Mentor kelas KANVAS ini.'
+          : 'Periode input nilai dan menu rapor saat ini ditutup oleh Admin.';
+
+    const payload: KanvasSheetResponse = {
+      program_kelas_id: pk.id,
+      kelas_program: pk.nama,
+      pengaturan,
+      mentor_names: mentorNames,
+      can_edit: canEdit,
+      edit_reason: editReason,
+      rows,
+      migration_required: mentorBundle.migration_required || progRes.migration_required,
+    };
+
+    res.json(payload);
+  });
+
+  app.put('/api/kanvas/sheet', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+
+    const programKelasId = String(req.body?.program_kelas_id || '').trim();
+    const rawRows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+    if (!programKelasId) {
+      res.status(400).json({error: 'program_kelas_id wajib diisi.'});
+      return;
+    }
+
+    const [pengaturan, pkBundle, mentorBundle, allActiveSiswa, progRes] = await Promise.all([
+      dbGetPengaturan(),
+      dbListProgramKelas(true),
+      dbListMentorKanvas(),
+      dbListSiswa(),
+      dbListAllRaporProgram(),
+    ]);
+
+    const pk = pkBundle.rows.find((item) => item.id === programKelasId && item.program === 'KANVAS');
+    if (!pk) {
+      res.status(404).json({error: 'Kelas program KANVAS tidak ditemukan.'});
+      return;
+    }
+
+    const isAssignedMentor = mentorBundle.rows.some(
+      (m) => m.program_kelas_id === pk.id && m.mentor_id === user.id
+    );
+    if (user.role !== 'admin') {
+      if (!isAssignedMentor) {
+        res.status(403).json({error: 'Anda tidak dipetakan sebagai Mentor kelas KANVAS ini.'});
+        return;
+      }
+      if (!pengaturan.input_dibuka && !pengaturan.menu_rapor_aktif) {
+        res.status(403).json({
+          error: 'Periode input nilai dan menu rapor saat ini ditutup oleh Admin.',
+          locked: true,
+        });
+        return;
+      }
+    }
+
+    const activeStudentIds = new Set(allActiveSiswa.map((s) => s.id));
+    const targetNameNorm = pk.nama.trim().toLowerCase();
+    const memberIds = new Set<string>();
+    for (const pr of progRes.rows) {
+      if (
+        pr.kategori === 'kanvas' &&
+        pr.kelas_program.trim().toLowerCase() === targetNameNorm &&
+        activeStudentIds.has(pr.siswa_id)
+      ) {
+        memberIds.add(pr.siswa_id);
+      }
+    }
+
+    const konversiConfig = normalizeKonversiConfig(pengaturan.konversi_program);
+    const effectiveKonversiConfig = {...konversiConfig, aktif: true};
+
+    const sanitizedRows: Array<{
+      siswa_id: string;
+      nilai_angka: number | null;
+      predikat: string;
+      keterangan: string;
+    }> = [];
+
+    for (const item of rawRows as Array<Record<string, unknown>>) {
+      const siswaId = String(item?.siswa_id || '').trim();
+      if (!siswaId || !memberIds.has(siswaId)) continue;
+
+      let nilaiAngka: number | null = null;
+      const rawScore = item?.nilai_angka;
+      if (rawScore !== null && rawScore !== undefined && String(rawScore).trim() !== '') {
+        const parsed = parseScoreValue(rawScore);
+        if (!parsed.valid || parsed.value === null) {
+          res.status(400).json({error: 'Nilai angka harus bilangan bulat 0–100.'});
+          return;
+        }
+        nilaiAngka = parsed.value;
+      }
+
+      const predikat =
+        nilaiAngka !== null
+          ? convertNilaiToPredikat(nilaiAngka, effectiveKonversiConfig)
+          : String(item?.predikat ?? '').trim().slice(0, 80);
+
+      sanitizedRows.push({
+        siswa_id: siswaId,
+        nilai_angka: nilaiAngka,
+        predikat,
+        keterangan: String(item?.keterangan ?? '').trim().slice(0, 500),
+      });
+    }
+
+    await dbBatchSaveKanvasScores({
+      kelasProgram: pk.nama,
+      rows: sanitizedRows,
+      userId: user.id,
+    });
+
+    res.json({saved: sanitizedRows.length, rows: sanitizedRows});
+  });
+
   // ================== FASE 3: RAPOR WALI KELAS (NON-MAPEL) ==================
 
   app.get('/api/rapor/kelas-data', requireAuth, async (req: AuthedRequest, res) => {
@@ -2650,11 +4055,31 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const [pengaturan, allKelas] = await Promise.all([dbGetPengaturan(), dbListKelas(true)]);
-    if (!pengaturan.menu_rapor_aktif) {
+    const [pengaturan, allKelas, pkBundle, activeMapels, mentorBundle, profiles] = await Promise.all([
+      dbGetPengaturan(),
+      dbListKelas(true),
+      dbListProgramKelas(true),
+      dbListMapel(true),
+      dbListMentorKanvas(),
+      dbListProfiles(true),
+    ]);
+    if (!pengaturan.menu_rapor_aktif && user.role !== 'admin') {
       res.status(403).json({error: 'Menu Rapor saat ini dinonaktifkan oleh Admin.'});
       return;
     }
+
+    const profMap = new Map(profiles.map((p) => [p.id, p]));
+    const pkMap = new Map(pkBundle.rows.map((pk) => [pk.id, pk]));
+    const kanvasMentorsByKelas: Record<string, string[]> = {};
+    for (const mk of mentorBundle.rows) {
+      const pk = pkMap.get(mk.program_kelas_id);
+      const prof = profMap.get(mk.mentor_id);
+      if (!pk || pk.program !== 'KANVAS' || !prof) continue;
+      const arr = kanvasMentorsByKelas[pk.nama] || [];
+      if (!arr.includes(prof.nama)) arr.push(prof.nama);
+      kanvasMentorsByKelas[pk.nama] = arr;
+    }
+
     const accessibleKelas = isAdminRead
       ? allKelas
       : allKelas.filter((k) => k.nama === user.kelas_wali);
@@ -2677,16 +4102,59 @@ export function createApiApp(): express.Express {
         students: [],
         profil_lulusan: [],
         program_unggulan: [],
+        program_kelas: pkBundle.rows,
+        program_konversi_source: null,
+        kanvas_mentors_by_kelas: kanvasMentorsByKelas,
         ekskul: [],
         catatan: [],
-        migration_required: false,
+        migration_required: pkBundle.migration_required,
       });
       return;
     }
 
     const studentBundle = await dbListSiswaIdentitas(targetKelas, true);
     const students = studentBundle.rows;
-    const raporBundle = await dbGetRaporKelasBundle(students.map((s) => s.id));
+    const studentIds = students.map((s) => s.id);
+    const konversiConfig = normalizeKonversiConfig(pengaturan.konversi_program);
+    const konversiMapel = konversiConfig.aktif
+      ? findKonversiSourceMapel(activeMapels, konversiConfig)
+      : null;
+
+    const [raporBundle, konversiNilaiRows] = await Promise.all([
+      dbGetRaporKelasBundle(studentIds),
+      konversiMapel && studentIds.length > 0
+        ? dbListNilai({mapelId: konversiMapel.id, siswaIds: studentIds})
+        : Promise.resolve([]),
+    ]);
+
+    let programKonversiSource: {
+      mapel_id: string;
+      mapel_nama: string;
+      by_siswa: Record<string, {nilai: number | null; predikat: string}>;
+    } | null = null;
+
+    if (konversiMapel) {
+      const nilaiMap = new Map(konversiNilaiRows.map((n) => [n.siswa_id, n]));
+      const bySiswa: Record<string, {nilai: number | null; predikat: string}> = {};
+      for (const s of students) {
+        const n = nilaiMap.get(s.id);
+        const na = computeNilaiAkhir(
+          n?.sas ?? null,
+          n?.rt ?? null,
+          n?.rph ?? null,
+          konversiMapel.hanya_sas
+        );
+        bySiswa[s.id] = {
+          nilai: na,
+          predikat: convertNilaiToPredikat(na, konversiConfig),
+        };
+      }
+      programKonversiSource = {
+        mapel_id: konversiMapel.id,
+        mapel_nama: konversiMapel.nama,
+        by_siswa: bySiswa,
+      };
+    }
 
     res.json({
       kelas: targetKelas,
@@ -2695,9 +4163,107 @@ export function createApiApp(): express.Express {
       students,
       profil_lulusan: raporBundle.profil_lulusan,
       program_unggulan: raporBundle.program_unggulan,
+      program_kelas: pkBundle.rows,
+      program_konversi_source: programKonversiSource,
+      kanvas_mentors_by_kelas: kanvasMentorsByKelas,
       ekskul: raporBundle.ekskul,
       catatan: raporBundle.catatan,
-      migration_required: studentBundle.migration_required || raporBundle.migration_required,
+      migration_required:
+        studentBundle.migration_required || raporBundle.migration_required || pkBundle.migration_required,
+    });
+  });
+
+  app.get('/api/rapor/cetak-data', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const isAdminRead = isAdminOrPanitia(user);
+    if (!isAdminRead && !user.kelas_wali) {
+      res.status(403).json({error: 'Hanya Wali Kelas, Admin, atau Panitia yang memiliki akses cetak rapor.'});
+      return;
+    }
+
+    const [pengaturan, allKelas, activeMapels, profiles] = await Promise.all([
+      dbGetPengaturan(),
+      dbListKelas(true),
+      dbListMapel(true),
+      dbListProfiles(true),
+    ]);
+    if (!pengaturan.menu_rapor_aktif && user.role !== 'admin') {
+      res.status(403).json({error: 'Menu Rapor saat ini dinonaktifkan oleh Admin.'});
+      return;
+    }
+
+    const requestedKelas = typeof req.query.kelas === 'string' ? req.query.kelas.trim() : '';
+    const targetKelas = isAdminRead
+      ? requestedKelas || allKelas[0]?.nama || ''
+      : user.kelas_wali || '';
+
+    if (requestedKelas && !isAdminRead && requestedKelas !== user.kelas_wali) {
+      res.status(403).json({error: 'Anda hanya dapat mencetak rapor kelas perwalian Anda.'});
+      return;
+    }
+
+    if (!targetKelas) {
+      res.json({
+        kelas: '',
+        wali_kelas: null,
+        excluded_konversi_mapel_id: null,
+        mapel_list: activeMapels,
+        nilai: [],
+        capaian_mapel: [],
+      });
+      return;
+    }
+
+    const waliProfile = profiles.find((p) => p.aktif && p.kelas_wali === targetKelas) || null;
+    const students = await dbListSiswa(targetKelas, true);
+    const studentIds = students.map((s) => s.id);
+    const konversiConfig = normalizeKonversiConfig(pengaturan.konversi_program);
+    const konversiMapel = konversiConfig.aktif
+      ? findKonversiSourceMapel(activeMapels, konversiConfig)
+      : null;
+
+    const [nilaiRows, capaianRes] = await Promise.all([
+      studentIds.length > 0 ? dbListNilai({siswaIds: studentIds}) : Promise.resolve([]),
+      studentIds.length > 0
+        ? dbListRaporCapaianMapel({siswaIds: studentIds})
+        : Promise.resolve({rows: [], migration_required: false}),
+    ]);
+
+    const mapelById = new Map(activeMapels.map((m) => [m.id, m]));
+    const formattedNilai = nilaiRows
+      .filter((n) => mapelById.has(n.mapel_id))
+      .map((n) => {
+        const m = mapelById.get(n.mapel_id)!;
+        const na = computeNilaiAkhir(n.sas ?? null, n.rt ?? null, n.rph ?? null, m.hanya_sas);
+        return {
+          siswa_id: n.siswa_id,
+          mapel_id: n.mapel_id,
+          sas: n.sas ?? null,
+          rt: n.rt ?? null,
+          rph: n.rph ?? null,
+          nilai_akhir: na,
+          remidi: isRemidi(na, m.kkm),
+        };
+      });
+
+    const formattedCapaian = capaianRes.rows.map((c) => ({
+      siswa_id: c.siswa_id,
+      mapel_id: c.mapel_id,
+      deskripsi_capaian: c.deskripsi_capaian || '',
+    }));
+
+    res.json({
+      kelas: targetKelas,
+      wali_kelas: waliProfile
+        ? {
+            nama: waliProfile.nama,
+            nip: waliProfile.nip || '',
+          }
+        : null,
+      excluded_konversi_mapel_id: konversiMapel?.id || null,
+      mapel_list: activeMapels,
+      nilai: formattedNilai,
+      capaian_mapel: formattedCapaian,
     });
   });
 
@@ -2708,7 +4274,7 @@ export function createApiApp(): express.Express {
       return;
     }
     const pengaturan = await dbGetPengaturan();
-    if (!pengaturan.menu_rapor_aktif) {
+    if (!pengaturan.menu_rapor_aktif && user.role !== 'admin') {
       res.status(403).json({error: 'Menu Rapor saat ini dinonaktifkan oleh Admin.'});
       return;
     }
@@ -2740,7 +4306,7 @@ export function createApiApp(): express.Express {
             predikat: string;
             keterangan: string;
           } | null;
-          kanvas: {
+          kanvas?: {
             kelas_program: string;
             predikat: string;
             keterangan: string;
@@ -2760,6 +4326,23 @@ export function createApiApp(): express.Express {
         keterangan: string;
       } | null = null;
 
+      let lockedUtamaPredikat: string | null = null;
+      const konversiConfig = normalizeKonversiConfig(pengaturan.konversi_program);
+      if (konversiConfig.aktif && rawUtama && typeof rawUtama === 'object') {
+        const activeMapels = await dbListMapel(true);
+        const konversiMapel = findKonversiSourceMapel(activeMapels, konversiConfig);
+        if (konversiMapel) {
+          const nilaiOne = await dbGetNilaiOne(siswa.id, konversiMapel.id);
+          const na = computeNilaiAkhir(
+            nilaiOne?.sas ?? null,
+            nilaiOne?.rt ?? null,
+            nilaiOne?.rph ?? null,
+            konversiMapel.hanya_sas
+          );
+          lockedUtamaPredikat = convertNilaiToPredikat(na, konversiConfig);
+        }
+      }
+
       if (rawUtama && typeof rawUtama === 'object') {
         const progName = String(rawUtama.program || '').trim();
         if (progName !== 'Kitab Kuning' && progName !== 'Tahfizh') {
@@ -2769,13 +4352,42 @@ export function createApiApp(): express.Express {
         utama = {
           program: progName,
           kelas_program: String(rawUtama.kelas_program ?? '').slice(0, 80),
-          predikat: String(rawUtama.predikat ?? '').slice(0, 80),
+          predikat:
+            lockedUtamaPredikat !== null
+              ? lockedUtamaPredikat
+              : String(rawUtama.predikat ?? '').slice(0, 80),
           keterangan: String(rawUtama.keterangan ?? '').slice(0, 500),
         };
       }
 
-      const kanvas =
-        rawKanvas && typeof rawKanvas === 'object'
+      let kanvasLockedByMentor = false;
+      if (user.role !== 'admin') {
+        const [pkBundle, mentorBundle, existingRapor] = await Promise.all([
+          dbListProgramKelas(true),
+          dbListMentorKanvas(),
+          dbGetRaporKelasBundle([siswa.id]),
+        ]);
+        const existingKanvasKelas =
+          existingRapor.program_unggulan.find((p) => p.kategori === 'kanvas')?.kelas_program || '';
+        const submittedKanvasKelas =
+          rawKanvas && typeof rawKanvas === 'object' ? String(rawKanvas.kelas_program ?? '') : '';
+        const checkKelasNames = new Set(
+          [existingKanvasKelas.trim().toLowerCase(), submittedKanvasKelas.trim().toLowerCase()].filter(
+            Boolean
+          )
+        );
+        const mentoredPkIds = new Set(mentorBundle.rows.map((m) => m.program_kelas_id));
+        kanvasLockedByMentor = pkBundle.rows.some(
+          (pk) =>
+            pk.program === 'KANVAS' &&
+            mentoredPkIds.has(pk.id) &&
+            checkKelasNames.has(pk.nama.trim().toLowerCase())
+        );
+      }
+
+      const kanvas = kanvasLockedByMentor
+        ? undefined
+        : rawKanvas && typeof rawKanvas === 'object'
           ? {
               kelas_program: String(rawKanvas.kelas_program ?? '').slice(0, 80),
               predikat: String(rawKanvas.predikat ?? '').slice(0, 80),
@@ -2832,7 +4444,7 @@ export function createApiApp(): express.Express {
       return;
     }
     const pengaturan = await dbGetPengaturan();
-    if (!pengaturan.menu_rapor_aktif) {
+    if (!pengaturan.menu_rapor_aktif && user.role !== 'admin') {
       res.status(403).json({error: 'Menu Rapor saat ini dinonaktifkan oleh Admin.'});
       return;
     }
@@ -2867,6 +4479,357 @@ export function createApiApp(): express.Express {
 
     await dbBatchSaveRaporAbsensiCatatan(validRows, user.id);
     res.json({saved: validRows.length});
+  });
+
+  // ================== FASE 2: TUJUAN PEMBELAJARAN (TP) & CAPAIAN KOMPETENSI MAPEL ==================
+
+  async function resolveMapelEditPermission(
+    user: SessionUser,
+    kelas: string,
+    mapelId: string,
+    hanyaSas?: boolean
+  ): Promise<{canView: boolean; canEdit: boolean; reason?: string}> {
+    if (user.role === 'admin') return {canView: true, canEdit: true};
+
+    const [pengaturan, userMappings] = await Promise.all([
+      dbGetPengaturan(),
+      dbListGuruMapel(user.id),
+    ]);
+    const hasAssignment = userMappings.some((m) => m.kelas === kelas && m.mapel_id === mapelId);
+    const isWaliOfClass = user.role !== 'panitia' && user.kelas_wali === kelas;
+
+    if (user.role !== 'panitia' && !hasAssignment && !isWaliOfClass) {
+      return {
+        canView: false,
+        canEdit: false,
+        reason: 'Anda tidak memiliki akses ke kelas dan mata pelajaran ini.',
+      };
+    }
+
+    if (hanyaSas) {
+      return {
+        canView: true,
+        canEdit: false,
+        reason: 'Mata pelajaran Hanya ASAS dikelola oleh Admin (guru & wali kelas hanya melihat).',
+      };
+    }
+
+    const cpTpAktif = pengaturan.input_cp_tp_dibuka ?? true;
+    if (!cpTpAktif) {
+      return {
+        canView: false,
+        canEdit: false,
+        reason: 'Menu Input CP/TP & Capaian Kompetensi belum diaktifkan oleh Admin.',
+      };
+    }
+
+    if (hasAssignment) {
+      return {canView: true, canEdit: true};
+    }
+    if (!pengaturan.input_dibuka && isWaliOfClass) {
+      return {canView: true, canEdit: true};
+    }
+
+    return {
+      canView: true,
+      canEdit: false,
+      reason:
+        user.role === 'panitia'
+          ? 'Peran Panitia bersifat hanya-baca untuk mapel yang tidak Anda ampu.'
+          : pengaturan.input_dibuka
+            ? 'Hanya Guru Pengampu mapel ini (atau Admin) yang dapat mengubah TP dan Capaian saat input nilai dibuka.'
+            : 'Hanya Guru Pengampu mapel ini, Wali Kelas yang bersangkutan, atau Admin yang dapat mengubah TP dan Capaian.',
+    };
+  }
+
+  app.get('/api/capaian-kompetensi', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const kelas = String(req.query.kelas || '').trim();
+    const mapelId = String(req.query.mapelId || '').trim();
+
+    if (!kelas || !mapelId) {
+      res.status(400).json({error: 'Parameter kelas dan mapelId wajib diisi.'});
+      return;
+    }
+
+    const mapel = await dbGetMapelById(mapelId);
+    if (!mapel) {
+      res.status(404).json({error: 'Mata pelajaran tidak ditemukan.'});
+      return;
+    }
+
+    const [pengaturan, perm, studentBundle, tpRes, otherKelasRes] = await Promise.all([
+      dbGetPengaturan(),
+      resolveMapelEditPermission(user, kelas, mapelId, mapel.hanya_sas),
+      dbListSiswaIdentitas(kelas, true),
+      dbListTujuanPembelajaran({kelas, mapelId, activeOnly: true}),
+      dbListOtherKelasWithTp(mapelId, kelas),
+    ]);
+
+    if (!perm.canView) {
+      res.status(403).json({error: perm.reason || 'Akses ditolak.'});
+      return;
+    }
+
+    const siswaIds = studentBundle.rows.map((s) => s.id);
+    const [nilaiList, capaianRes] = await Promise.all([
+      siswaIds.length > 0 ? dbListNilai({mapelId, siswaIds}) : Promise.resolve([]),
+      dbListRaporCapaianMapel({siswaIds, mapelId}),
+    ]);
+
+    const nilaiBySiswa = new Map(nilaiList.map((n) => [n.siswa_id, n]));
+    const students = studentBundle.rows.map((s) => {
+      const n = nilaiBySiswa.get(s.id);
+      const na = computeNilaiAkhir(n?.sas ?? null, n?.rt ?? null, n?.rph ?? null, mapel.hanya_sas);
+      return {
+        siswa_id: s.id,
+        nama: s.nama,
+        nisn: s.nisn || '',
+        nilai_akhir: na,
+        remidi: isRemidi(na, mapel.kkm),
+      };
+    });
+
+    res.json({
+      kelas,
+      mapel,
+      pengaturan,
+      can_edit: perm.canEdit,
+      edit_reason: perm.reason,
+      tp_list: tpRes.rows,
+      other_kelas_with_tp: otherKelasRes.rows,
+      students,
+      capaian_rows: capaianRes.rows,
+      migration_required:
+        tpRes.migration_required ||
+        otherKelasRes.migration_required ||
+        capaianRes.migration_required,
+    });
+  });
+
+  app.post('/api/tp', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const kelas = String(req.body?.kelas || '').trim();
+    const mapelId = String(req.body?.mapel_id || '').trim();
+    const deskripsi = String(req.body?.deskripsi || '').trim();
+    const rawUrutan = req.body?.urutan;
+
+    if (!kelas || !mapelId || !deskripsi) {
+      res.status(400).json({error: 'Kelas, mata pelajaran, dan deskripsi TP wajib diisi.'});
+      return;
+    }
+    if (deskripsi.length > 400) {
+      res.status(400).json({error: 'Deskripsi TP maksimal 400 karakter.'});
+      return;
+    }
+
+    const mapel = await dbGetMapelById(mapelId);
+    if (!mapel) {
+      res.status(404).json({error: 'Mata pelajaran tidak ditemukan.'});
+      return;
+    }
+
+    const perm = await resolveMapelEditPermission(user, kelas, mapelId, mapel.hanya_sas);
+    if (!perm.canEdit) {
+      res.status(403).json({error: perm.reason || 'Anda tidak memiliki izin menambah TP.'});
+      return;
+    }
+
+    const tp = await dbCreateTujuanPembelajaran({
+      kelas,
+      mapelId,
+      deskripsi,
+      urutan: typeof rawUrutan === 'number' ? rawUrutan : undefined,
+      userId: user.id,
+    });
+
+    res.status(201).json({tp});
+  });
+
+  app.post('/api/tp/reorder', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const kelas = String(req.body?.kelas || '').trim();
+    const mapelId = String(req.body?.mapel_id || '').trim();
+    const rawIds = req.body?.ordered_ids;
+
+    if (!kelas || !mapelId || !Array.isArray(rawIds) || rawIds.length === 0) {
+      res.status(400).json({error: 'Parameter kelas, mapel, dan urutan TP wajib valid.'});
+      return;
+    }
+
+    const mapel = await dbGetMapelById(mapelId);
+    if (!mapel) {
+      res.status(404).json({error: 'Mata pelajaran tidak ditemukan.'});
+      return;
+    }
+
+    const perm = await resolveMapelEditPermission(user, kelas, mapelId, mapel.hanya_sas);
+    if (!perm.canEdit) {
+      res.status(403).json({error: perm.reason || 'Anda tidak memiliki izin mengubah urutan TP.'});
+      return;
+    }
+
+    const orderedIds = rawIds.map((id: unknown) => String(id || '').trim()).filter(Boolean);
+    await dbReorderTujuanPembelajaran(kelas, mapelId, orderedIds);
+    res.json({ok: true});
+  });
+
+  app.patch('/api/tp/:id', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const existing = await dbGetTujuanPembelajaranById(req.params.id);
+    if (!existing) {
+      res.status(404).json({error: 'Tujuan Pembelajaran tidak ditemukan.'});
+      return;
+    }
+
+    const mapel = await dbGetMapelById(existing.mapel_id);
+    const perm = await resolveMapelEditPermission(
+      user,
+      existing.kelas,
+      existing.mapel_id,
+      mapel?.hanya_sas
+    );
+    if (!perm.canEdit) {
+      res.status(403).json({error: perm.reason || 'Anda tidak memiliki izin mengubah TP.'});
+      return;
+    }
+
+    const updates: {deskripsi?: string; urutan?: number; aktif?: boolean} = {};
+    if (typeof req.body?.deskripsi === 'string') {
+      const cleaned = req.body.deskripsi.trim();
+      if (!cleaned) {
+        res.status(400).json({error: 'Deskripsi TP tidak boleh kosong.'});
+        return;
+      }
+      if (cleaned.length > 400) {
+        res.status(400).json({error: 'Deskripsi TP maksimal 400 karakter.'});
+        return;
+      }
+      updates.deskripsi = cleaned;
+    }
+    if (typeof req.body?.urutan === 'number' && Number.isFinite(req.body.urutan)) {
+      updates.urutan = req.body.urutan;
+    }
+    if (typeof req.body?.aktif === 'boolean') {
+      updates.aktif = req.body.aktif;
+    }
+
+    const tp = await dbUpdateTujuanPembelajaran(existing.id, updates);
+    res.json({tp});
+  });
+
+  app.delete('/api/tp/:id', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const existing = await dbGetTujuanPembelajaranById(req.params.id);
+    if (!existing) {
+      res.status(404).json({error: 'Tujuan Pembelajaran tidak ditemukan.'});
+      return;
+    }
+
+    const mapel = await dbGetMapelById(existing.mapel_id);
+    const perm = await resolveMapelEditPermission(
+      user,
+      existing.kelas,
+      existing.mapel_id,
+      mapel?.hanya_sas
+    );
+    if (!perm.canEdit) {
+      res.status(403).json({error: perm.reason || 'Anda tidak memiliki izin menghapus TP.'});
+      return;
+    }
+
+    const result = await dbDeleteOrArchiveTujuanPembelajaran(existing.id);
+    res.json(result);
+  });
+
+  app.post('/api/tp/copy', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const sourceKelas = String(req.body?.source_kelas || '').trim();
+    const targetKelas = String(req.body?.target_kelas || '').trim();
+    const mapelId = String(req.body?.mapel_id || '').trim();
+
+    if (!sourceKelas || !targetKelas || !mapelId) {
+      res.status(400).json({error: 'Kelas asal, kelas tujuan, dan mapel wajib dipilih.'});
+      return;
+    }
+    if (sourceKelas === targetKelas) {
+      res.status(400).json({error: 'Kelas asal dan kelas tujuan tidak boleh sama.'});
+      return;
+    }
+
+    const mapel = await dbGetMapelById(mapelId);
+    if (!mapel) {
+      res.status(404).json({error: 'Mata pelajaran tidak ditemukan.'});
+      return;
+    }
+
+    const perm = await resolveMapelEditPermission(user, targetKelas, mapelId, mapel.hanya_sas);
+    if (!perm.canEdit) {
+      res.status(403).json({error: perm.reason || 'Anda tidak memiliki izin menyalin TP ke kelas ini.'});
+      return;
+    }
+
+    const result = await dbCopyTujuanPembelajaranFromKelas({
+      sourceKelas,
+      targetKelas,
+      mapelId,
+      userId: user.id,
+    });
+
+    res.json(result);
+  });
+
+  app.put('/api/capaian-kompetensi', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const kelas = String(req.body?.kelas || '').trim();
+    const mapelId = String(req.body?.mapel_id || '').trim();
+    const rawRows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+
+    if (!kelas || !mapelId || rawRows.length === 0) {
+      res.status(400).json({error: 'Kelas, mata pelajaran, dan daftar capaian siswa wajib diisi.'});
+      return;
+    }
+
+    const mapel = await dbGetMapelById(mapelId);
+    if (!mapel) {
+      res.status(404).json({error: 'Mata pelajaran tidak ditemukan.'});
+      return;
+    }
+
+    const perm = await resolveMapelEditPermission(user, kelas, mapelId, mapel.hanya_sas);
+    if (!perm.canEdit) {
+      res.status(403).json({error: perm.reason || 'Anda tidak memiliki izin menyimpan capaian kompetensi.'});
+      return;
+    }
+
+    const classStudents = await dbListSiswa(kelas, true);
+    const allowedIds = new Set(classStudents.map((s) => s.id));
+
+    const validRows = rawRows
+      .filter((r: Record<string, unknown>) => allowedIds.has(String(r?.siswa_id || '')))
+      .map((r: Record<string, unknown>) => ({
+        siswa_id: String(r.siswa_id),
+        tp_tercapai_ids: Array.isArray(r.tp_tercapai_ids)
+          ? r.tp_tercapai_ids.slice(0, 50).map((id) => String(id))
+          : [],
+        tp_bimbingan_ids: Array.isArray(r.tp_bimbingan_ids)
+          ? r.tp_bimbingan_ids.slice(0, 50).map((id) => String(id))
+          : [],
+        deskripsi_capaian: String(r.deskripsi_capaian ?? '').slice(0, 2000),
+      }));
+
+    if (validRows.length === 0) {
+      res.status(400).json({error: 'Tidak ada baris siswa yang valid untuk kelas ini.'});
+      return;
+    }
+
+    const saved = await dbBatchSaveRaporCapaianMapel({
+      mapelId,
+      rows: validRows,
+      userId: user.id,
+    });
+
+    res.json({saved: saved.length, rows: saved});
   });
 
   // Global API error fallback

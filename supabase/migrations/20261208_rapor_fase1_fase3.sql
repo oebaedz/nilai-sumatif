@@ -24,8 +24,9 @@ create index if not exists idx_smf_siswa_nisn
   on public.smf_siswa (nisn)
   where nisn <> '';
 
--- 2. Kolom Pengaturan Cetak Rapor A4 & Saklar Menu Rapor
+-- 2. Kolom Pengaturan Cetak Rapor A4 & Saklar Fitur
 alter table public.smf_pengaturan add column if not exists menu_rapor_aktif boolean not null default false;
+alter table public.smf_pengaturan add column if not exists template_massal_aktif boolean not null default false;
 alter table public.smf_pengaturan add column if not exists npsn text not null default '';
 alter table public.smf_pengaturan add column if not exists alamat_sekolah text not null default '';
 alter table public.smf_pengaturan add column if not exists semester text not null default 'Ganjil';
@@ -65,6 +66,17 @@ create table if not exists public.smf_rapor_program (
   )
 );
 
+-- 4b. Tabel Master Kelas Program Unggulan (Kitab Kuning, Tahfizh, KANVAS)
+create table if not exists public.smf_program_kelas (
+  id uuid primary key default gen_random_uuid(),
+  program text not null check (program in ('Kitab Kuning', 'Tahfizh', 'KANVAS')),
+  nama text not null,
+  urutan integer not null default 0,
+  aktif boolean not null default true,
+  created_at timestamptz not null default now(),
+  unique (program, nama)
+);
+
 -- 5. Tabel Rapor — Ekstrakurikuler (Bagian E)
 create table if not exists public.smf_rapor_ekskul (
   id uuid primary key default gen_random_uuid(),
@@ -96,9 +108,12 @@ create index if not exists idx_smf_rapor_program_siswa
   on public.smf_rapor_program (siswa_id);
 create index if not exists idx_smf_rapor_ekskul_siswa
   on public.smf_rapor_ekskul (siswa_id, urutan);
+create index if not exists idx_smf_program_kelas_aktif
+  on public.smf_program_kelas (aktif, program, urutan, nama);
 
 alter table public.smf_rapor_profil_lulusan enable row level security;
 alter table public.smf_rapor_program enable row level security;
+alter table public.smf_program_kelas enable row level security;
 alter table public.smf_rapor_ekskul enable row level security;
 alter table public.smf_rapor_catatan enable row level security;
 
@@ -111,6 +126,12 @@ create policy "Service role full access smf_rapor_profil_lulusan"
 drop policy if exists "Service role full access smf_rapor_program" on public.smf_rapor_program;
 create policy "Service role full access smf_rapor_program"
   on public.smf_rapor_program for all
+  using (auth.role() = 'service_role')
+  with check (auth.role() = 'service_role');
+
+drop policy if exists "Service role full access smf_program_kelas" on public.smf_program_kelas;
+create policy "Service role full access smf_program_kelas"
+  on public.smf_program_kelas for all
   using (auth.role() = 'service_role')
   with check (auth.role() = 'service_role');
 

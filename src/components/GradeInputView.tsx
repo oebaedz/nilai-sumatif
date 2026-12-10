@@ -3,15 +3,20 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 import {apiFetch, apiFetchCached, getApiCache, setApiCache} from '../lib/api';
 import {getExamShortCode} from '../lib/examLabel';
 import type {GradeRow, MapelItem, PengaturanData} from '../types';
+import {CapaianKompetensiPanel} from './CapaianKompetensiPanel';
+import {ConfirmDialog} from './ConfirmDialog';
 import {useToast} from './ToastProvider';
 
 interface Props {
   kelas: string;
   mapelId: string;
+  isAdmin?: boolean;
   onBack: () => void;
+  onUnsavedChange?: (dirty: boolean) => void;
 }
 
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+type GradeTabMode = 'nilai' | 'capaian';
 
 function computeClientNilaiAkhir(
   sas: number | null,
@@ -26,7 +31,7 @@ function computeClientNilaiAkhir(
   return null;
 }
 
-export function GradeInputView({kelas, mapelId, onBack}: Props) {
+export function GradeInputView({kelas, mapelId, isAdmin = false, onBack, onUnsavedChange}: Props) {
   const toast = useToast();
   const [mapel, setMapel] = useState<MapelItem | null>(null);
   const [pengaturan, setPengaturan] = useState<PengaturanData | null>(null);
@@ -41,6 +46,18 @@ export function GradeInputView({kelas, mapelId, onBack}: Props) {
   const [search, setSearch] = useState('');
   const [filterMode, setFilterMode] = useState<'semua' | 'kosong' | 'remidi'>('semua');
   const [savingBack, setSavingBack] = useState(false);
+  const [activeTab, setActiveTab] = useState<GradeTabMode>('nilai');
+  const [capaianDirty, setCapaianDirty] = useState(false);
+  const [capaianSummary, setCapaianSummary] = useState<{
+    tpCount: number;
+    filledCount: number;
+    totalStudents: number;
+  } | null>(null);
+  const [confirmState, setConfirmState] = useState<{
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => void;
+  } | null>(null);
 
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const rowsRef = useRef<GradeRow[]>([]);
@@ -289,7 +306,25 @@ export function GradeInputView({kelas, mapelId, onBack}: Props) {
     }
   };
 
-  const handleBackClick = async () => {
+  const handleSwitchTab = (next: GradeTabMode) => {
+    if (next === activeTab) return;
+    if (activeTab === 'capaian' && capaianDirty) {
+      setConfirmState({
+        message:
+          'Ada perubahan Capaian Kompetensi yang belum disimpan. Pindah tab tanpa menyimpan?',
+        confirmLabel: 'Buang & Pindah Tab',
+        onConfirm: () => {
+          setConfirmState(null);
+          setCapaianDirty(false);
+          setActiveTab(next);
+        },
+      });
+      return;
+    }
+    setActiveTab(next);
+  };
+
+  const executeBack = async () => {
     for (const timer of Object.values(saveTimersRef.current)) {
       clearTimeout(timer);
     }
@@ -320,7 +355,25 @@ export function GradeInputView({kelas, mapelId, onBack}: Props) {
       }
     }
 
+    onUnsavedChange?.(false);
     onBack();
+  };
+
+  const handleBackClick = () => {
+    if (activeTab === 'capaian' && capaianDirty) {
+      setConfirmState({
+        message:
+          'Ada perubahan Capaian Kompetensi yang belum disimpan. Kembali ke daftar kelas tanpa menyimpan?',
+        confirmLabel: 'Keluar Tanpa Simpan',
+        onConfirm: () => {
+          setConfirmState(null);
+          setCapaianDirty(false);
+          void executeBack();
+        },
+      });
+      return;
+    }
+    void executeBack();
   };
 
   const focusNextField = (rowIndex: number, currentField: 'rt' | 'rph') => {
@@ -342,87 +395,198 @@ export function GradeInputView({kelas, mapelId, onBack}: Props) {
     return 'idle';
   }, [cellStatus]);
 
+  const hasPendingNumericDrafts = useMemo(() => {
+    if (Object.values(cellStatus).includes('saving') || Object.values(cellStatus).includes('error')) {
+      return true;
+    }
+    for (const row of rows) {
+      const draft = drafts[row.siswa_id];
+      if (!draft) continue;
+      if (canEditSas && draft.sas !== (row.sas !== null ? String(row.sas) : '')) return true;
+      if (canEditRtRph && !mapel?.hanya_sas) {
+        if (draft.rt !== (row.rt !== null ? String(row.rt) : '')) return true;
+        if (draft.rph !== (row.rph !== null ? String(row.rph) : '')) return true;
+      }
+    }
+    return false;
+  }, [cellStatus, rows, drafts, canEditSas, canEditRtRph, mapel?.hanya_sas]);
+
+  const showCapaianTab = Boolean(isAdmin || (pengaturan?.input_cp_tp_dibuka ?? true));
+
+  useEffect(() => {
+    if (!showCapaianTab && activeTab === 'capaian') {
+      setActiveTab('nilai');
+      setCapaianDirty(false);
+    }
+  }, [showCapaianTab, activeTab]);
+
+  useEffect(() => {
+    onUnsavedChange?.((showCapaianTab && capaianDirty) || hasPendingNumericDrafts);
+  }, [showCapaianTab, capaianDirty, hasPendingNumericDrafts, onUnsavedChange]);
+
+  useEffect(() => {
+    return () => {
+      onUnsavedChange?.(false);
+    };
+  }, [onUnsavedChange]);
+
   const examCode = getExamShortCode(pengaturan?.judul_sumatif);
 
   return (
     <div className="space-y-3.5 sm:space-y-4">
       {/* Header Bar */}
       <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5">
-        <div className="flex items-start justify-between gap-2.5">
-          <div className="flex items-start gap-2.5 min-w-0">
-            <button
-              type="button"
-              disabled={savingBack}
-              onClick={() => void handleBackClick()}
-              className="min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] -ml-1 rounded-xl border border-slate-200 hover:bg-slate-50 flex items-center justify-center text-slate-700 shrink-0 cursor-pointer disabled:opacity-60"
-              aria-label="Kembali ke daftar kelas"
-            >
-              {savingBack ? (
-                <Loader2 className="w-4 h-4 sm:w-5 sm:h-5 animate-spin" />
-              ) : (
-                <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5" />
-              )}
-            </button>
-            <div className="min-w-0">
-              <div className="text-[11px] sm:text-xs text-slate-500">
-                <span>Kelas {kelas}</span>
-                {mapel && (
-                  <>
-                    <span className="mx-1.5" aria-hidden="true">·</span>
-                    <span>KKM {mapel.kkm}</span>
-                  </>
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex items-start justify-between gap-2.5 min-w-0">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <button
+                type="button"
+                disabled={savingBack}
+                onClick={handleBackClick}
+                className="min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] -ml-1 rounded-xl border border-slate-200 hover:bg-slate-50 flex items-center justify-center text-slate-700 shrink-0 cursor-pointer disabled:opacity-60"
+                aria-label="Kembali ke daftar kelas"
+              >
+                {savingBack ? (
+                  <Loader2 className="w-4 h-4 sm:w-5 sm:h-5 animate-spin" />
+                ) : (
+                  <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5" />
+                )}
+              </button>
+              <div className="min-w-0">
+                <div className="text-[11px] sm:text-xs text-slate-500">
+                  <span>Kelas {kelas}</span>
+                  {mapel && (
+                    <>
+                      <span className="mx-1.5" aria-hidden="true">·</span>
+                      <span>KKM {mapel.kkm}</span>
+                    </>
+                  )}
+                </div>
+                <h1 className="font-display text-base sm:text-xl font-bold text-slate-900 leading-snug break-words">
+                  {mapel?.nama || 'Memuat...'}
+                </h1>
+              </div>
+            </div>
+
+            {activeTab === 'nilai' && activeSaveState !== 'idle' && (
+              <div className="md:hidden text-[11px] font-medium pt-1 shrink-0">
+                {activeSaveState === 'saving' && (
+                  <span className="inline-flex items-center gap-1 text-slate-600">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Menyimpan...
+                  </span>
+                )}
+                {activeSaveState === 'saved' && (
+                  <span className="inline-flex items-center gap-1 text-emerald-700">
+                    <Check className="w-3.5 h-3.5" />
+                    Tersimpan
+                  </span>
+                )}
+                {activeSaveState === 'error' && (
+                  <span className="inline-flex items-center gap-1 text-red-700">
+                    <AlertCircle className="w-3.5 h-3.5" />
+                    Gagal
+                  </span>
                 )}
               </div>
-              <h1 className="font-display text-base sm:text-xl font-bold text-slate-900 truncate">
-                {mapel?.nama || 'Memuat...'}
-              </h1>
-            </div>
+            )}
           </div>
 
-          {/* Live Autosave Indicator */}
-          <div className="shrink-0 text-[11px] sm:text-xs font-medium min-h-[26px] flex items-center">
-            {activeSaveState === 'saving' && (
-              <span className="inline-flex items-center gap-1 text-slate-600">
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                Menyimpan...
-              </span>
+          {/* Live Autosave Indicator + Mode Switcher */}
+          <div className="flex flex-col md:flex-row md:items-center gap-2 shrink-0 w-full md:w-auto">
+            {activeTab === 'nilai' && activeSaveState !== 'idle' && (
+              <div className="hidden md:flex text-xs font-medium min-h-[26px] items-center">
+                {activeSaveState === 'saving' && (
+                  <span className="inline-flex items-center gap-1 text-slate-600">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Menyimpan...
+                  </span>
+                )}
+                {activeSaveState === 'saved' && (
+                  <span className="inline-flex items-center gap-1 text-emerald-700">
+                    <Check className="w-3.5 h-3.5" />
+                    Tersimpan
+                  </span>
+                )}
+                {activeSaveState === 'error' && (
+                  <span className="inline-flex items-center gap-1 text-red-700">
+                    <AlertCircle className="w-3.5 h-3.5" />
+                    Gagal simpan
+                  </span>
+                )}
+              </div>
             )}
-            {activeSaveState === 'saved' && (
-              <span className="inline-flex items-center gap-1 text-emerald-700">
-                <Check className="w-3.5 h-3.5" />
-                Tersimpan
-              </span>
-            )}
-            {activeSaveState === 'error' && (
-              <span className="inline-flex items-center gap-1 text-red-700">
-                <AlertCircle className="w-3.5 h-3.5" />
-                Gagal simpan
-              </span>
+
+            {showCapaianTab && (
+              <div className="w-full md:w-auto grid grid-cols-2 md:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
+                {(
+                  [
+                    {id: 'nilai', label: 'Nilai Angka'},
+                    {id: 'capaian', label: 'TP & Capaian Kompetensi'},
+                  ] as Array<{id: GradeTabMode; label: string}>
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => handleSwitchTab(tab.id)}
+                    className={`min-h-[38px] md:min-h-[34px] px-2.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1 text-center leading-tight cursor-pointer ${
+                      activeTab === tab.id
+                        ? 'bg-white text-teal-800 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                  </button>
+                ))}
+              </div>
             )}
           </div>
         </div>
 
         {/* Full Names Legend & Summary */}
         <div className="mt-2.5 pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-600">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="font-mono tabular-nums">
-              {stats.lengkap}/{stats.total} terisi
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className={`font-mono tabular-nums ${stats.remidi > 0 ? 'text-red-700 font-semibold' : ''}`}>
-              {stats.remidi} remidi
-            </span>
-            {!mapel?.hanya_sas && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="text-slate-500">
-                  RT = Rata-rata Tugas · RPH = Rata-rata Penilaian Harian
-                </span>
-              </>
-            )}
-          </div>
+          {activeTab === 'capaian' ? (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="font-mono tabular-nums font-medium text-slate-700">
+                {capaianSummary?.tpCount ?? 0} TP aktif
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">
+                {capaianSummary?.filledCount ?? 0}/{capaianSummary?.totalStudents ?? stats.total} siswa
+                terisi capaian
+              </span>
+              {capaianDirty && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-medium text-amber-700">Perubahan belum disimpan</span>
+                </>
+              )}
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="font-mono tabular-nums">
+                {stats.lengkap}/{stats.total} terisi
+              </span>
+              <span aria-hidden="true">·</span>
+              <span
+                className={`font-mono tabular-nums ${
+                  stats.remidi > 0 ? 'text-red-700 font-semibold' : ''
+                }`}
+              >
+                {stats.remidi} remidi
+              </span>
+              {!mapel?.hanya_sas && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-slate-500">
+                    RT = Rata-rata Tugas · RPH = Rata-rata Penilaian Harian
+                  </span>
+                </>
+              )}
+            </div>
+          )}
 
-          {!canEditRtRph && !canEditSas && (
+          {activeTab === 'nilai' && !canEditRtRph && !canEditSas && (
             <div className="inline-flex items-center gap-1.5 text-amber-800 font-medium">
               <Lock className="w-3.5 h-3.5 shrink-0" />
               <span>
@@ -437,20 +601,29 @@ export function GradeInputView({kelas, mapelId, onBack}: Props) {
         </div>
       </div>
 
-      {/* Search & Filter Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <div className="relative flex-1 max-w-sm">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari nama siswa..."
-            className="w-full min-h-[40px] sm:min-h-[44px] pl-9 pr-3.5 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-teal-700"
-          />
-        </div>
+      {activeTab === 'capaian' && showCapaianTab ? (
+        <CapaianKompetensiPanel
+          kelas={kelas}
+          mapelId={mapelId}
+          onDirtyChange={setCapaianDirty}
+          onSummaryChange={setCapaianSummary}
+        />
+      ) : (
+        <>
+          {/* Search & Filter Controls */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="relative flex-1 max-w-sm">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Cari nama siswa..."
+                className="w-full min-h-[40px] sm:min-h-[44px] pl-9 pr-3.5 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-teal-700"
+              />
+            </div>
 
-        <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl self-start">
+        <div className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
           {(
             [
               {id: 'semua', label: 'Semua'},
@@ -462,7 +635,7 @@ export function GradeInputView({kelas, mapelId, onBack}: Props) {
               key={t.id}
               type="button"
               onClick={() => setFilterMode(t.id)}
-              className={`min-h-[34px] sm:min-h-[38px] px-2.5 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`min-h-[36px] sm:min-h-[38px] px-2 sm:px-3 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors text-center whitespace-nowrap cursor-pointer ${
                 filterMode === t.id
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -809,6 +982,17 @@ export function GradeInputView({kelas, mapelId, onBack}: Props) {
           </div>
         </>
       )}
+        </>
+      )}
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title="Capaian Belum Disimpan"
+        message={confirmState?.message || ''}
+        confirmLabel={confirmState?.confirmLabel || 'Keluar Tanpa Simpan'}
+        cancelLabel="Batal (Tetap Edit)"
+        onConfirm={() => confirmState?.onConfirm()}
+        onCancel={() => setConfirmState(null)}
+      />
     </div>
   );
 }

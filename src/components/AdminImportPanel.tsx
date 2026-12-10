@@ -5,7 +5,14 @@ import {getExamShortCode} from '../lib/examLabel';
 import type {PengaturanData, SiswaIdentitas} from '../types';
 import {useToast} from './ToastProvider';
 
-export type ImportKind = 'siswa_sas' | 'guru' | 'pemetaan' | 'mapel' | 'identitas_siswa';
+export type ImportKind =
+  | 'siswa_sas'
+  | 'guru'
+  | 'pemetaan'
+  | 'mapel'
+  | 'identitas_siswa'
+  | 'program_kelas'
+  | 'program_siswa';
 
 interface Props {
   pengaturan?: PengaturanData;
@@ -15,7 +22,7 @@ interface Props {
   onImported: () => void;
 }
 
-type MatchStatus = 'nisn' | 'nama' | 'baru';
+type MatchStatus = 'nisn' | 'nama' | 'baru' | 'tidak_ditemukan';
 
 function parseTsvLines(raw: string): string[][] {
   return raw
@@ -57,6 +64,7 @@ export function AdminImportPanel({
 
   const [rawText, setRawText] = useState('');
   const [autoCreateKelas, setAutoCreateKelas] = useState(true);
+  const [autoCreateKelasProgram, setAutoCreateKelasProgram] = useState(true);
   const [overwritePin, setOverwritePin] = useState(false);
   const [replaceMappings, setReplaceMappings] = useState(false);
   const [updateExistingMapel, setUpdateExistingMapel] = useState(true);
@@ -152,13 +160,141 @@ export function AdminImportPanel({
     };
   }, [parsed.headers]);
 
+  const programKelasColumnLayout = useMemo(() => {
+    const normHeaders = parsed.headers.map(normalizeHeader);
+    const find = (aliases: string[], fallback: number) => {
+      if (normHeaders.length === 0) return fallback;
+      const idx = normHeaders.findIndex((h) => aliases.includes(h));
+      return idx >= 0 ? idx : fallback;
+    };
+    return {
+      program: find(['program', 'program unggulan', 'jenis program'], 0),
+      nama: find(['nama kelas program', 'kelas program', 'nama kelas', 'kelas', 'tingkatan'], 1),
+      urutan: find(['urutan', 'urut', 'no'], 2),
+    };
+  }, [parsed.headers]);
+
+  const programSiswaColumnLayout = useMemo(() => {
+    const normHeaders = parsed.headers.map(normalizeHeader);
+    const findOpt = (aliases: string[]) =>
+      normHeaders.length === 0 ? -1 : normHeaders.findIndex((h) => aliases.includes(h));
+
+    const nisnNamed = findOpt(['nisn']);
+    const kelasNamed = findOpt(['kelas', 'kelas reguler', 'rombel']);
+    const namaNamed = findOpt(['nama siswa', 'nama', 'nama peserta didik']);
+
+    if (nisnNamed === -1 && kelasNamed === -1 && namaNamed === -1) {
+      return {
+        nisn: 0,
+        kelas: 1,
+        nama: 2,
+        program_utama: 3,
+        kelas_utama: 4,
+        kelas_kanvas: 5,
+        predikat_utama: 6,
+        keterangan_utama: 7,
+        predikat_kanvas: 8,
+        keterangan_kanvas: 9,
+      };
+    }
+
+    return {
+      nisn: nisnNamed,
+      kelas: kelasNamed,
+      nama: namaNamed,
+      program_utama: findOpt(['program utama', 'program 1', 'program', 'pilihan program']),
+      kelas_utama: findOpt(['kelas program utama', 'kelas utama', 'kelas program 1', 'tingkatan utama']),
+      kelas_kanvas: findOpt(['kelas kanvas', 'kelas program kanvas', 'kanvas', 'peminatan kanvas']),
+      predikat_utama: findOpt(['predikat utama', 'predikat program utama']),
+      keterangan_utama: findOpt(['keterangan utama', 'keterangan program utama']),
+      predikat_kanvas: findOpt(['predikat kanvas', 'predikat program kanvas']),
+      keterangan_kanvas: findOpt(['keterangan kanvas', 'keterangan program kanvas']),
+    };
+  }, [parsed.headers]);
+
+  const mapelColumnLayout = useMemo(() => {
+    const normHeaders = parsed.headers.map(normalizeHeader);
+    const findOpt = (aliases: string[]) =>
+      normHeaders.length === 0 ? -1 : normHeaders.findIndex((h) => aliases.includes(h));
+
+    const namaNamed = findOpt(['nama mapel', 'nama', 'mapel', 'nama di aplikasi', 'nama app']);
+    const namaRaporNamed = findOpt([
+      'nama cetak rapor',
+      'nama rapor',
+      'nama resmi',
+      'cetak rapor',
+    ]);
+    const kkmNamed = findOpt(['kkm']);
+    const hanyaSasNamed = findOpt([
+      'hanya asas',
+      'hanya sas',
+      'hanya sat',
+      'hanya asts',
+      'hanya asat',
+      'hanya ujian',
+    ]);
+    const urutanNamed = findOpt(['urutan', 'urut', 'no']);
+
+    if (namaRaporNamed >= 0) {
+      return {
+        nama: namaNamed >= 0 ? namaNamed : 0,
+        nama_rapor: namaRaporNamed,
+        kkm: kkmNamed >= 0 ? kkmNamed : namaRaporNamed === 1 ? 2 : 1,
+        hanya_sas: hanyaSasNamed >= 0 ? hanyaSasNamed : namaRaporNamed === 1 ? 3 : 2,
+        urutan: urutanNamed >= 0 ? urutanNamed : namaRaporNamed === 1 ? 4 : 3,
+      };
+    }
+
+    return {
+      nama: namaNamed >= 0 ? namaNamed : 0,
+      nama_rapor: -1,
+      kkm: kkmNamed >= 0 ? kkmNamed : 1,
+      hanya_sas: hanyaSasNamed >= 0 ? hanyaSasNamed : 2,
+      urutan: urutanNamed >= 0 ? urutanNamed : 3,
+    };
+  }, [parsed.headers]);
+
+  const guruColumnLayout = useMemo(() => {
+    const normHeaders = parsed.headers.map(normalizeHeader);
+    const findOpt = (aliases: string[]) =>
+      normHeaders.length === 0 ? -1 : normHeaders.findIndex((h) => aliases.includes(h));
+
+    const namaNamed = findOpt(['nama', 'nama guru', 'nama lengkap']);
+    const nipNamed = findOpt(['nip']);
+    const waNamed = findOpt(['nomor wa', 'no wa', 'wa', 'hp', 'no hp']);
+    const pinNamed = findOpt(['pin awal', 'pin']);
+    const roleNamed = findOpt(['peran', 'role']);
+    const waliNamed = findOpt(['kelas wali', 'wali kelas', 'wali']);
+
+    if (nipNamed >= 0) {
+      return {
+        nama: namaNamed >= 0 ? namaNamed : 0,
+        nip: nipNamed,
+        nomor_wa: waNamed >= 0 ? waNamed : nipNamed === 1 ? 2 : 1,
+        pin_awal: pinNamed >= 0 ? pinNamed : nipNamed === 1 ? 3 : 2,
+        role: roleNamed >= 0 ? roleNamed : nipNamed === 1 ? 4 : 3,
+        kelas_wali: waliNamed >= 0 ? waliNamed : nipNamed === 1 ? 5 : 4,
+      };
+    }
+
+    return {
+      nama: namaNamed >= 0 ? namaNamed : 0,
+      nip: -1,
+      nomor_wa: waNamed >= 0 ? waNamed : 1,
+      pin_awal: pinNamed >= 0 ? pinNamed : 2,
+      role: roleNamed >= 0 ? roleNamed : 3,
+      kelas_wali: waliNamed >= 0 ? waliNamed : 4,
+    };
+  }, [parsed.headers]);
+
   const studentMatchPreview = useMemo(() => {
-    if (kind !== 'siswa_sas' && kind !== 'identitas_siswa') return null;
+    if (kind !== 'siswa_sas' && kind !== 'identitas_siswa' && kind !== 'program_siswa') return null;
     if (parsed.rows.length === 0) return null;
 
     let countNisn = 0;
     let countNama = 0;
     let countBaru = 0;
+    let countNotFound = 0;
 
     const rowStatuses: Array<{status: MatchStatus; matchedName?: string}> = parsed.rows.map(
       (cells) => {
@@ -167,15 +303,27 @@ export function AdminImportPanel({
             ? siswaSasColumnLayout.nisnIdx >= 0
               ? normalizeNisnClient(cells[siswaSasColumnLayout.nisnIdx])
               : ''
-            : normalizeNisnClient(cells[identitasColumnLayout.nisn]);
+            : kind === 'program_siswa'
+              ? programSiswaColumnLayout.nisn >= 0
+                ? normalizeNisnClient(cells[programSiswaColumnLayout.nisn])
+                : ''
+              : normalizeNisnClient(cells[identitasColumnLayout.nisn]);
         const kelasVal =
           kind === 'siswa_sas'
             ? (cells[siswaSasColumnLayout.kelasIdx] || '').trim()
-            : (cells[identitasColumnLayout.kelas] || '').trim();
+            : kind === 'program_siswa'
+              ? programSiswaColumnLayout.kelas >= 0
+                ? (cells[programSiswaColumnLayout.kelas] || '').trim()
+                : ''
+              : (cells[identitasColumnLayout.kelas] || '').trim();
         const namaVal =
           kind === 'siswa_sas'
             ? (cells[siswaSasColumnLayout.namaIdx] || '').trim()
-            : (cells[identitasColumnLayout.nama] || '').trim();
+            : kind === 'program_siswa'
+              ? programSiswaColumnLayout.nama >= 0
+                ? (cells[programSiswaColumnLayout.nama] || '').trim()
+                : ''
+              : (cells[identitasColumnLayout.nama] || '').trim();
 
         const byNisn = nisnVal ? studentLookup.byNisn.get(nisnVal) : undefined;
         if (byNisn) {
@@ -190,13 +338,24 @@ export function AdminImportPanel({
           countNama++;
           return {status: 'nama', matchedName: `${byNama.nama} (${byNama.kelas})`};
         }
+        if (kind === 'program_siswa') {
+          countNotFound++;
+          return {status: 'tidak_ditemukan'};
+        }
         countBaru++;
         return {status: 'baru'};
       }
     );
 
-    return {countNisn, countNama, countBaru, rowStatuses};
-  }, [kind, parsed.rows, siswaSasColumnLayout, identitasColumnLayout, studentLookup]);
+    return {countNisn, countNama, countBaru, countNotFound, rowStatuses};
+  }, [
+    kind,
+    parsed.rows,
+    siswaSasColumnLayout,
+    identitasColumnLayout,
+    programSiswaColumnLayout,
+    studentLookup,
+  ]);
 
   const handleLoadSample = () => {
     setResultMsg('');
@@ -230,11 +389,32 @@ export function AdminImportPanel({
     } else if (kind === 'mapel') {
       setRawText(
         [
-          `Nama Mapel\tKKM\tHanya ${examCode}\tUrutan`,
-          'PAI\t75\tTidak\t1',
-          'Matematika\t72\tTidak\t2',
-          'B. Indonesia\t75\tTidak\t3',
-          'P2AT\t75\tYa\t4',
+          `Nama Mapel\tNama Cetak Rapor\tKKM\tHanya ${examCode}\tUrutan`,
+          'PAI\tPendidikan Agama Islam dan Budi Pekerti\t75\tTidak\t1',
+          'Matematika\tMatematika\t72\tTidak\t2',
+          'B. Indonesia\tBahasa Indonesia\t75\tTidak\t3',
+          'P2AT\tP2AT\t75\tYa\t4',
+        ].join('\n')
+      );
+    } else if (kind === 'program_kelas') {
+      setRawText(
+        [
+          'Program\tNama Kelas Program\tUrutan',
+          'Kitab Kuning\tTahsin\t1',
+          'Kitab Kuning\tTashil\t2',
+          'Kitab Kuning\tNubdatul Bayan\t3',
+          'Tahfizh\tJuz 30\t1',
+          'Tahfizh\tJuz 29\t2',
+          'KANVAS\tDasar\t1',
+          'KANVAS\tLanjutan\t2',
+        ].join('\n')
+      );
+    } else if (kind === 'program_siswa') {
+      setRawText(
+        [
+          'NISN\tKelas\tNama Siswa\tProgram Utama\tKelas Program Utama\tKelas KANVAS',
+          '0123456789\t7A\tAhmad Fauzi\tKitab Kuning\tTahsin\tDasar',
+          '0123456790\t7A\tSiti Aminah\tTahfizh\tJuz 30\tLanjutan',
         ].join('\n')
       );
     } else {
@@ -291,12 +471,14 @@ export function AdminImportPanel({
         setErrorList(res.errors);
         toast.success(msg);
       } else if (kind === 'guru') {
+        const cols = guruColumnLayout;
         const payloadRows = parsed.rows.map((cells) => ({
-          nama: cells[0] || '',
-          nomor_wa: cells[1] || '',
-          pin_awal: cells[2] || '',
-          role: cells[3] || 'guru',
-          kelas_wali: cells[4] || '',
+          nama: cells[cols.nama] || '',
+          ...(cols.nip >= 0 ? {nip: cells[cols.nip] || ''} : {}),
+          nomor_wa: cells[cols.nomor_wa] || '',
+          pin_awal: cells[cols.pin_awal] || '',
+          role: cells[cols.role] || 'guru',
+          kelas_wali: cells[cols.kelas_wali] || '',
         }));
         const res = await apiFetch<{created: number; updated: number; errors: string[]}>(
           '/api/admin/import/guru',
@@ -327,11 +509,13 @@ export function AdminImportPanel({
         setErrorList(res.errors);
         toast.success(msg);
       } else if (kind === 'mapel') {
+        const cols = mapelColumnLayout;
         const payloadRows = parsed.rows.map((cells) => ({
-          nama: cells[0] || '',
-          kkm: cells[1] || '',
-          hanya_sas: cells[2] || '',
-          urutan: cells[3] || '',
+          nama: cells[cols.nama] || '',
+          ...(cols.nama_rapor >= 0 ? {nama_rapor: cells[cols.nama_rapor] || ''} : {}),
+          kkm: cells[cols.kkm] || '',
+          hanya_sas: cells[cols.hanya_sas] || '',
+          urutan: cells[cols.urutan] || '',
         }));
         const res = await apiFetch<{
           created: number;
@@ -343,6 +527,60 @@ export function AdminImportPanel({
           body: JSON.stringify({rows: payloadRows, update_existing: updateExistingMapel}),
         });
         const msg = `Selesai: ${res.created} mapel baru, ${res.updated} mapel diperbarui, ${res.skipped} dilewati.`;
+        setResultMsg(msg);
+        setErrorList(res.errors);
+        toast.success(msg);
+      } else if (kind === 'program_kelas') {
+        const cols = programKelasColumnLayout;
+        const payloadRows = parsed.rows.map((cells) => ({
+          program: cells[cols.program] || '',
+          nama: cells[cols.nama] || '',
+          urutan: cells[cols.urutan] || '',
+        }));
+        const res = await apiFetch<{upserted: number; errors: string[]}>(
+          '/api/admin/import/program-kelas',
+          {
+            method: 'POST',
+            body: JSON.stringify({rows: payloadRows}),
+          }
+        );
+        const msg = `Selesai: ${res.upserted} kelas program unggulan tersimpan.`;
+        setResultMsg(msg);
+        setErrorList(res.errors);
+        toast.success(msg);
+      } else if (kind === 'program_siswa') {
+        const cols = programSiswaColumnLayout;
+        const getCol = (cells: string[], idx: number) => (idx >= 0 ? cells[idx] || '' : '');
+        const payloadRows = parsed.rows.map((cells) => ({
+          nisn: getCol(cells, cols.nisn),
+          kelas: getCol(cells, cols.kelas),
+          nama: getCol(cells, cols.nama),
+          program_utama: getCol(cells, cols.program_utama),
+          kelas_utama: getCol(cells, cols.kelas_utama),
+          kelas_kanvas: getCol(cells, cols.kelas_kanvas),
+          predikat_utama: getCol(cells, cols.predikat_utama),
+          keterangan_utama: getCol(cells, cols.keterangan_utama),
+          predikat_kanvas: getCol(cells, cols.predikat_kanvas),
+          keterangan_kanvas: getCol(cells, cols.keterangan_kanvas),
+        }));
+        const res = await apiFetch<{
+          matched_by_nisn: number;
+          matched_by_name: number;
+          updated_students: number;
+          created_program_classes: number;
+          errors: string[];
+        }>('/api/admin/import/program-siswa', {
+          method: 'POST',
+          body: JSON.stringify({
+            rows: payloadRows,
+            auto_create_kelas_program: autoCreateKelasProgram,
+          }),
+        });
+        const extraPk =
+          res.created_program_classes > 0
+            ? `, ${res.created_program_classes} kelas program baru ditambahkan`
+            : '';
+        const msg = `Selesai: ${res.updated_students} siswa diperbarui (${res.matched_by_nisn} via NISN, ${res.matched_by_name} via Nama)${extraPk}.`;
         setResultMsg(msg);
         setErrorList(res.errors);
         toast.success(msg);
@@ -403,6 +641,8 @@ export function AdminImportPanel({
     mapel: 'Impor TSV Daftar Mata Pelajaran',
     guru: 'Impor TSV Daftar Akun Guru & Panitia',
     pemetaan: 'Impor TSV Pemetaan Guru - Kelas - Mapel',
+    program_kelas: 'Impor TSV Daftar Kelas Program Unggulan',
+    program_siswa: 'Impor TSV Pemetaan Program Unggulan Siswa',
   };
 
   return (
@@ -420,7 +660,7 @@ export function AdminImportPanel({
           <button
             type="button"
             onClick={handleLoadSample}
-            className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50 self-start cursor-pointer"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 min-h-[38px] sm:min-h-[36px] px-3 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50 self-start shrink-0 cursor-pointer"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
             <span>Isi Contoh Format</span>
@@ -428,7 +668,7 @@ export function AdminImportPanel({
         </div>
 
         {!fixedKind && (
-          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
+          <div className="flex overflow-x-auto sm:inline-flex sm:flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-xl max-w-full">
             {(
               [
                 {id: 'siswa_sas', label: `1. Siswa & ${examCode}`},
@@ -447,7 +687,7 @@ export function AdminImportPanel({
                   setResultMsg('');
                   setErrorList([]);
                 }}
-                className={`min-h-[36px] px-3 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                className={`min-h-[36px] px-3 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   kind === t.id
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -477,6 +717,9 @@ export function AdminImportPanel({
               <code className="font-mono">
                 Nama [Tab] Nomor WA [Tab] PIN Awal [Tab] Peran (guru/panitia/admin) [Tab] Kelas Wali
               </code>
+              <span className="block mt-1 text-slate-500">
+                Kolom opsional <code className="font-mono">NIP</code> juga didukung jika disertakan pada baris judul.
+              </span>
             </span>
           )}
           {kind === 'pemetaan' && (
@@ -489,10 +732,10 @@ export function AdminImportPanel({
             <span>
               <strong>Format Kolom:</strong>{' '}
               <code className="font-mono">
-                Nama Mapel [Tab] KKM (0-100) [Tab] Hanya {examCode} (Ya/Tidak) [Tab] Urutan
+                Nama Mapel [Tab] Nama Cetak Rapor [Tab] KKM (0-100) [Tab] Hanya {examCode} (Ya/Tidak) [Tab] Urutan
               </code>
               <span className="block mt-1 text-slate-500">
-                Kolom KKM (default 75), Hanya {examCode} (default Tidak), dan Urutan bersifat opsional.
+                Kolom Nama Cetak Rapor (opsional, otomatis ikut Nama Mapel jika kosong), KKM (default 75), Hanya {examCode} (default Tidak), dan Urutan bersifat opsional. Format 4 kolom lama tanpa Nama Cetak Rapor juga tetap didukung.
               </span>
             </span>
           )}
@@ -504,6 +747,26 @@ export function AdminImportPanel({
               </code>
               <span className="block mt-1 text-slate-500">
                 Pencocokan otomatis memprioritaskan <strong>NISN</strong> terlebih dahulu, lalu fallback ke <strong>Kelas + Nama Siswa</strong> jika NISN kosong.
+              </span>
+            </span>
+          )}
+          {kind === 'program_kelas' && (
+            <span>
+              <strong>Format Kolom:</strong>{' '}
+              <code className="font-mono">Program [Tab] Nama Kelas Program [Tab] Urutan</code>
+              <span className="block mt-1 text-slate-500">
+                Nilai kolom Program: <strong>Kitab Kuning</strong>, <strong>Tahfizh</strong>, atau <strong>KANVAS</strong>. Kolom Urutan opsional.
+              </span>
+            </span>
+          )}
+          {kind === 'program_siswa' && (
+            <span>
+              <strong>Format Kolom:</strong>{' '}
+              <code className="font-mono">
+                NISN [Tab] Kelas [Tab] Nama Siswa [Tab] Program Utama [Tab] Kelas Program Utama [Tab] Kelas KANVAS
+              </code>
+              <span className="block mt-1 text-slate-500">
+                Pencocokan memprioritaskan <strong>NISN</strong> (fallback Kelas + Nama). Predikat &amp; keterangan yang sudah diisi Wali Kelas tetap dipertahankan jika kolom predikat/keterangan tidak disertakan.
               </span>
             </span>
           )}
@@ -532,6 +795,17 @@ export function AdminImportPanel({
                 className="w-4 h-4 accent-teal-700"
               />
               <span>Buat kelas otomatis jika kelas di TSV belum terdaftar</span>
+            </label>
+          )}
+          {kind === 'program_siswa' && (
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoCreateKelasProgram}
+                onChange={(e) => setAutoCreateKelasProgram(e.target.checked)}
+                className="w-4 h-4 accent-teal-700"
+              />
+              <span>Daftarkan otomatis kelas program yang belum ada ke master Program Unggulan</span>
             </label>
           )}
           {kind === 'guru' && (
@@ -564,7 +838,7 @@ export function AdminImportPanel({
                 onChange={(e) => setUpdateExistingMapel(e.target.checked)}
                 className="w-4 h-4 accent-teal-700"
               />
-              <span>Perbarui KKM, mode, dan urutan jika nama mapel sudah ada</span>
+              <span>Perbarui nama cetak rapor, KKM, mode, dan urutan jika nama mapel sudah ada</span>
             </label>
           )}
         </div>
@@ -578,16 +852,24 @@ export function AdminImportPanel({
                 Pratinjau Data ({parsed.rows.length} baris terdeteksi)
               </h3>
               {studentMatchPreview ? (
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                  <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600 tabular-nums">
+                  <span className="font-medium text-emerald-700">
                     Cocok NISN: {studentMatchPreview.countNisn}
                   </span>
-                  <span className="px-2 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 font-medium">
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  <span className="font-medium text-teal-700">
                     Cocok Nama: {studentMatchPreview.countNama}
                   </span>
-                  <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-medium">
-                    Siswa Baru: {studentMatchPreview.countBaru}
-                  </span>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  {kind === 'program_siswa' ? (
+                    <span className="font-medium text-red-700">
+                      Tidak Ditemukan: {studentMatchPreview.countNotFound}
+                    </span>
+                  ) : (
+                    <span className="font-medium text-amber-700">
+                      Siswa Baru: {studentMatchPreview.countBaru}
+                    </span>
+                  )}
                 </div>
               ) : (
                 <p className="text-[11px] text-slate-500">
@@ -599,14 +881,23 @@ export function AdminImportPanel({
               type="button"
               disabled={readOnly || submitting || parsed.rows.length === 0}
               onClick={handleConfirmImport}
-              className="inline-flex items-center gap-2 min-h-[40px] sm:min-h-[44px] px-4 rounded-xl bg-teal-700 text-white text-xs sm:text-sm font-semibold hover:bg-teal-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[40px] sm:min-h-[44px] px-4 rounded-xl bg-teal-700 text-white text-xs sm:text-sm font-semibold hover:bg-teal-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Upload className="w-4 h-4" />
               <span>{submitting ? 'Mengimpor...' : 'Konfirmasi Impor'}</span>
             </button>
           </div>
 
-          {studentMatchPreview && studentMatchPreview.countBaru > 0 && existingSiswa.length > 0 && (
+          {studentMatchPreview && kind === 'program_siswa' && studentMatchPreview.countNotFound > 0 && (
+            <div className="px-4 py-2.5 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-900 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <span>
+                Terdapat <strong>{studentMatchPreview.countNotFound} baris</strong> yang tidak cocok dengan siswa terdaftar (via NISN maupun Kelas+Nama) dan akan dilewati saat impor.
+              </span>
+            </div>
+          )}
+
+          {studentMatchPreview && kind !== 'program_siswa' && studentMatchPreview.countBaru > 0 && existingSiswa.length > 0 && (
             <div className="px-4 py-2.5 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-900 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
               <span>
@@ -653,6 +944,10 @@ export function AdminImportPanel({
                               className="inline-flex items-center px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-semibold"
                             >
                               Cocok Nama
+                            </span>
+                          ) : matchInfo.status === 'tidak_ditemukan' ? (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-red-50 text-red-800 border border-red-200 text-[10px] font-semibold">
+                              Tidak Ditemukan
                             </span>
                           ) : (
                             <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold">

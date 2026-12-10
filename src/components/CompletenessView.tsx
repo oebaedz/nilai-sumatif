@@ -1,8 +1,9 @@
-import {CheckCircle2, XCircle} from 'lucide-react';
+import {CheckCircle2, Image as ImageIcon, MessageSquareText, XCircle} from 'lucide-react';
 import {useEffect, useMemo, useState} from 'react';
 import {apiFetchCached, getApiCache} from '../lib/api';
 import {getExamShortCode} from '../lib/examLabel';
 import type {CompletenessResponse, PengaturanData, SessionUser} from '../types';
+import {WaliWahaModal, type WaliWahaModalMode} from './WaliWahaModal';
 
 interface Props {
   user: SessionUser;
@@ -26,6 +27,7 @@ export function CompletenessView({user, pengaturan, onOpenLegerKelas}: Props) {
   );
   const [loading, setLoading] = useState(() => !getApiCache('/api/kelengkapan'));
   const [error, setError] = useState('');
+  const [wahaModalMode, setWahaModalMode] = useState<WaliWahaModalMode | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -107,7 +109,12 @@ export function CompletenessView({user, pengaturan, onOpenLegerKelas}: Props) {
   }
 
   const isWaliOnly = user.role === 'guru' && Boolean(user.kelas_wali);
-  const examCode = getExamShortCode((data.pengaturan || pengaturan)?.judul_sumatif);
+  const effectivePengaturan = data.pengaturan || pengaturan;
+  const showCpTp = user.role === 'admin' || (effectivePengaturan?.input_cp_tp_dibuka ?? true);
+  const examCode = getExamShortCode(effectivePengaturan?.judul_sumatif);
+  const canSendClassWa =
+    Boolean(selectedKelas) &&
+    (user.role === 'admin' || (user.role === 'guru' && user.kelas_wali === selectedKelas));
 
   return (
     <div className="space-y-4 sm:space-y-5">
@@ -130,7 +137,7 @@ export function CompletenessView({user, pengaturan, onOpenLegerKelas}: Props) {
             value={selectedKelas}
             onChange={(e) => setSelectedKelas(e.target.value)}
             aria-label="Pilih kelas untuk detail kelengkapan"
-            className="min-h-[40px] sm:min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700"
+            className="w-full sm:w-auto min-h-[40px] sm:min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-700"
           >
             {data.kelas_list.map((k) => (
               <option key={k.id} value={k.nama}>
@@ -219,17 +226,49 @@ export function CompletenessView({user, pengaturan, onOpenLegerKelas}: Props) {
 
       {/* Per-Class Subject Breakdown with RT/RPH & SAS */}
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-        <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-slate-200 flex items-center justify-between gap-4">
-          <h2 className="font-display text-xs sm:text-sm font-bold text-slate-900">
-            Status Per Mapel — Kelas {selectedKelas}
-          </h2>
-          <button
-            type="button"
-            onClick={() => onOpenLegerKelas(selectedKelas)}
-            className="text-[11px] sm:text-xs font-semibold text-teal-700 hover:underline cursor-pointer"
-          >
-            Buka Leger {selectedKelas}
-          </button>
+        <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-display text-xs sm:text-sm font-bold text-slate-900">
+              Status Per Mapel — Kelas {selectedKelas}
+            </h2>
+            <button
+              type="button"
+              onClick={() => onOpenLegerKelas(selectedKelas)}
+              className="sm:hidden text-[11px] font-semibold text-teal-700 hover:underline whitespace-nowrap cursor-pointer"
+            >
+              Buka Leger {selectedKelas}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {canSendClassWa && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setWahaModalMode('reminder')}
+                  className="flex-1 sm:flex-none min-h-[36px] px-3 rounded-xl border border-teal-700 bg-teal-50 hover:bg-teal-100 text-teal-800 text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <MessageSquareText className="w-3.5 h-3.5 shrink-0" />
+                  <span>Ingatkan Guru (WA)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWahaModalMode('image')}
+                  className="flex-1 sm:flex-none min-h-[36px] px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>Share Gambar WA</span>
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => onOpenLegerKelas(selectedKelas)}
+              className="hidden sm:inline-block text-xs font-semibold text-teal-700 hover:underline whitespace-nowrap cursor-pointer"
+            >
+              Buka Leger {selectedKelas}
+            </button>
+          </div>
         </div>
 
         <div className="divide-y divide-slate-100">
@@ -259,6 +298,12 @@ export function CompletenessView({user, pengaturan, onOpenLegerKelas}: Props) {
                     {examCode} {item.sas_terisi}/{item.total_siswa} · Akhir {item.nilai_akhir_terisi}/
                     {item.total_siswa}
                   </span>
+                  {showCpTp &&
+                    (!item.hanya_sas || (item.tp_count ?? 0) > 0 || (item.capaian_terisi ?? 0) > 0) && (
+                      <span>
+                        {' '}· TP {item.tp_count ?? 0} · Capaian {item.capaian_terisi ?? 0}/{item.total_siswa}
+                      </span>
+                    )}
                 </div>
               </div>
 
@@ -283,6 +328,19 @@ export function CompletenessView({user, pengaturan, onOpenLegerKelas}: Props) {
           ))}
         </div>
       </div>
+
+      {canSendClassWa && (
+        <WaliWahaModal
+          open={wahaModalMode !== null}
+          initialMode={wahaModalMode || 'reminder'}
+          initialImageTemplate="kelengkapan"
+          kelas={selectedKelas}
+          user={user}
+          pengaturan={effectivePengaturan}
+          completenessCells={classDetails}
+          onClose={() => setWahaModalMode(null)}
+        />
+      )}
     </div>
   );
 }

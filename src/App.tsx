@@ -6,14 +6,14 @@
 import {
   Award,
   BookOpenCheck,
-  CheckSquare,
   ClipboardList,
   LayoutDashboard,
   LogOut,
   Shield,
   Table2,
 } from 'lucide-react';
-import {lazy, Suspense, useCallback, useEffect, useState} from 'react';
+import {lazy, Suspense, useCallback, useEffect, useRef, useState} from 'react';
+import {ConfirmDialog} from './components/ConfirmDialog';
 import {DashboardView} from './components/DashboardView';
 import {GradeInputView} from './components/GradeInputView';
 import {LoginScreen} from './components/LoginScreen';
@@ -24,11 +24,8 @@ import {useToast} from './components/ToastProvider';
 import {apiFetch, clearApiCache, setAuthToken} from './lib/api';
 import type {PengaturanData, SessionUser, SystemStatus} from './types';
 
-const LegerRemidiView = lazy(() =>
-  import('./components/LegerRemidiView').then((m) => ({default: m.LegerRemidiView}))
-);
-const CompletenessView = lazy(() =>
-  import('./components/CompletenessView').then((m) => ({default: m.CompletenessView}))
+const LegerCekView = lazy(() =>
+  import('./components/LegerCekView').then((m) => ({default: m.LegerCekView}))
 );
 const AdminHubView = lazy(() =>
   import('./components/AdminHubView').then((m) => ({default: m.AdminHubView}))
@@ -36,13 +33,19 @@ const AdminHubView = lazy(() =>
 const RaporWaliView = lazy(() =>
   import('./components/RaporWaliView').then((m) => ({default: m.RaporWaliView}))
 );
+const KanvasInputView = lazy(() =>
+  import('./components/KanvasInputView').then((m) => ({default: m.KanvasInputView}))
+);
 
-type MainNavTab = 'dasbor' | 'input' | 'leger' | 'kelengkapan' | 'rapor_wali' | 'admin';
+type MainNavTab = 'dasbor' | 'input' | 'leger' | 'rapor_wali' | 'admin';
 
 interface RouteState {
   tab: MainNavTab;
   inputTarget: {kelas: string; mapelId: string} | null;
+  kanvasTarget?: {programKelasId: string} | null;
+  legerSubTab?: 'leger' | 'kelengkapan';
   legerKelas?: string;
+  raporSubTab?: 'isian' | 'cetak';
   raporKelas?: string;
 }
 
@@ -53,25 +56,29 @@ function parseRouteFromLocation(): RouteState {
   if (path === '/input') {
     const kelas = params.get('kelas');
     const mapelId = params.get('mapelId');
+    const kanvas = params.get('kanvas');
     return {
       tab: 'input',
       inputTarget: kelas && mapelId ? {kelas, mapelId} : null,
+      kanvasTarget: !kelas && !mapelId && kanvas ? {programKelasId: kanvas} : null,
     };
   }
   if (path === '/leger') {
     return {
       tab: 'leger',
       inputTarget: null,
+      legerSubTab: params.get('tab') === 'kelengkapan' ? 'kelengkapan' : 'leger',
       legerKelas: params.get('kelas') || undefined,
     };
   }
   if (path === '/kelengkapan') {
-    return {tab: 'kelengkapan', inputTarget: null};
+    return {tab: 'leger', legerSubTab: 'kelengkapan', inputTarget: null};
   }
   if (path === '/rapor-wali') {
     return {
       tab: 'rapor_wali',
       inputTarget: null,
+      raporSubTab: params.get('sub') === 'cetak' ? 'cetak' : 'isian',
       raporKelas: params.get('kelas') || undefined,
     };
   }
@@ -90,21 +97,34 @@ function buildUrlFromRoute(route: RouteState): string {
       });
       return `/input?${q.toString()}`;
     }
+    if (route.kanvasTarget) {
+      const q = new URLSearchParams({
+        kanvas: route.kanvasTarget.programKelasId,
+      });
+      return `/input?${q.toString()}`;
+    }
     return '/input';
   }
   if (route.tab === 'leger') {
-    if (route.legerKelas) {
-      const q = new URLSearchParams({kelas: route.legerKelas});
-      return `/leger?${q.toString()}`;
+    const q = new URLSearchParams();
+    if (route.legerSubTab === 'kelengkapan') {
+      q.set('tab', 'kelengkapan');
+    } else if (route.legerKelas) {
+      q.set('kelas', route.legerKelas);
     }
-    return '/leger';
+    const qs = q.toString();
+    return qs ? `/leger?${qs}` : '/leger';
   }
   if (route.tab === 'rapor_wali') {
-    if (route.raporKelas) {
-      const q = new URLSearchParams({kelas: route.raporKelas});
-      return `/rapor-wali?${q.toString()}`;
+    const q = new URLSearchParams();
+    if (route.raporSubTab === 'cetak') {
+      q.set('sub', 'cetak');
     }
-    return '/rapor-wali';
+    if (route.raporKelas) {
+      q.set('kelas', route.raporKelas);
+    }
+    const qs = q.toString();
+    return qs ? `/rapor-wali?${qs}` : '/rapor-wali';
   }
   return `/${route.tab}`;
 }
@@ -344,11 +364,21 @@ export default function App() {
   const [pengaturan, setPengaturan] = useState<PengaturanData | null>(null);
 
   const [route, setRoute] = useState<RouteState>(() => parseRouteFromLocation());
+  const hasUnsavedChangesRef = useRef(false);
+  const [confirmState, setConfirmState] = useState<{
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => void;
+  } | null>(null);
 
-  const navigate = useCallback((next: RouteState, replace = false) => {
-    setRoute(next);
+  const handleUnsavedChange = useCallback((dirty: boolean) => {
+    hasUnsavedChangesRef.current = dirty;
+  }, []);
+
+  const commitNavigate = useCallback((next: RouteState, replace = false) => {
     const nextUrl = buildUrlFromRoute(next);
     const currentUrl = `${window.location.pathname}${window.location.search}`;
+    setRoute(next);
     if (nextUrl !== currentUrl) {
       if (replace) {
         window.history.replaceState(next, '', nextUrl);
@@ -356,6 +386,38 @@ export default function App() {
         window.history.pushState(next, '', nextUrl);
       }
     }
+  }, []);
+
+  const navigate = useCallback(
+    (next: RouteState, replace = false) => {
+      const nextUrl = buildUrlFromRoute(next);
+      const currentUrl = `${window.location.pathname}${window.location.search}`;
+      if (!replace && hasUnsavedChangesRef.current && nextUrl !== currentUrl) {
+        setConfirmState({
+          message:
+            'Ada perubahan yang belum disimpan di halaman ini. Keluar dan pindah ke menu lain tanpa menyimpan?',
+          confirmLabel: 'Buang & Pindah',
+          onConfirm: () => {
+            hasUnsavedChangesRef.current = false;
+            setConfirmState(null);
+            commitNavigate(next, false);
+          },
+        });
+        return;
+      }
+      commitNavigate(next, replace);
+    },
+    [commitNavigate]
+  );
+
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!hasUnsavedChangesRef.current) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, []);
 
   useEffect(() => {
@@ -371,15 +433,15 @@ export default function App() {
     if (!user) return;
     const isAdminOrPanitia = user.role === 'admin' || user.role === 'panitia';
     const canSeeKelengkapan = isAdminOrPanitia || Boolean(user.kelas_wali);
-    const raporMenuAktif = Boolean(pengaturan?.menu_rapor_aktif);
+    const canSeeRapor = user.role === 'admin' || (canSeeKelengkapan && Boolean(pengaturan?.menu_rapor_aktif));
     if (route.tab === 'admin' && !isAdminOrPanitia) {
       navigate({tab: 'dasbor', inputTarget: null}, true);
-    } else if (route.tab === 'kelengkapan' && !canSeeKelengkapan) {
-      navigate({tab: 'dasbor', inputTarget: null}, true);
-    } else if (route.tab === 'rapor_wali' && (!canSeeKelengkapan || !raporMenuAktif)) {
+    } else if (route.tab === 'leger' && route.legerSubTab === 'kelengkapan' && !canSeeKelengkapan) {
+      navigate({tab: 'leger', legerSubTab: 'leger', inputTarget: null}, true);
+    } else if (route.tab === 'rapor_wali' && !canSeeRapor) {
       navigate({tab: 'dasbor', inputTarget: null}, true);
     }
-  }, [user, pengaturan?.menu_rapor_aktif, route.tab, navigate]);
+  }, [user, pengaturan?.menu_rapor_aktif, route.tab, route.legerSubTab, navigate]);
 
   const activeBranding = pengaturan || systemStatus?.pengaturan || cachedBranding;
 
@@ -453,7 +515,7 @@ export default function App() {
     setSystemStatus((prev) => (prev ? {...prev, has_admin: true} : prev));
   };
 
-  const handleLogout = async () => {
+  const executeLogout = async () => {
     try {
       await apiFetch('/api/auth/logout', {method: 'POST'});
     } catch {
@@ -463,8 +525,24 @@ export default function App() {
     setAuthToken(null);
     setUser(null);
     writeSessionHint(false);
-    navigate({tab: 'dasbor', inputTarget: null}, true);
+    commitNavigate({tab: 'dasbor', inputTarget: null}, true);
     toast.info('Anda telah keluar dari aplikasi.');
+  };
+
+  const handleLogout = () => {
+    if (hasUnsavedChangesRef.current) {
+      setConfirmState({
+        message: 'Ada perubahan yang belum disimpan. Keluar dari aplikasi tanpa menyimpan?',
+        confirmLabel: 'Keluar Tanpa Simpan',
+        onConfirm: () => {
+          hasUnsavedChangesRef.current = false;
+          setConfirmState(null);
+          void executeLogout();
+        },
+      });
+      return;
+    }
+    void executeLogout();
   };
 
   if (checkingSystem || !systemStatus) {
@@ -500,29 +578,24 @@ export default function App() {
 
   const isAdminOrPanitia = user.role === 'admin' || user.role === 'panitia';
   const canSeeKelengkapan = isAdminOrPanitia || Boolean(user.kelas_wali);
-  const isRaporMenuAktif = Boolean(pengaturan.menu_rapor_aktif);
+  const canSeeRaporMenu = user.role === 'admin' || (canSeeKelengkapan && Boolean(pengaturan.menu_rapor_aktif));
   const navItems: Array<{id: MainNavTab; label: string; mobileLabel: string; icon: typeof LayoutDashboard}> = [
     {id: 'dasbor', label: 'Dasbor', mobileLabel: 'Dasbor', icon: LayoutDashboard},
     {id: 'input', label: 'Input Nilai', mobileLabel: 'Input', icon: ClipboardList},
-    {id: 'leger', label: 'Leger', mobileLabel: 'Leger', icon: Table2},
-    ...(canSeeKelengkapan
+    {
+      id: 'leger',
+      label: canSeeKelengkapan ? 'Leger & Cek' : 'Leger',
+      mobileLabel: 'Leger',
+      icon: Table2,
+    },
+    ...(canSeeRaporMenu
       ? [
           {
-            id: 'kelengkapan' as const,
-            label: 'Kelengkapan',
-            mobileLabel: 'Cek Nilai',
-            icon: CheckSquare,
+            id: 'rapor_wali' as const,
+            label: 'Rapor',
+            mobileLabel: 'Rapor',
+            icon: Award,
           },
-          ...(isRaporMenuAktif
-            ? [
-                {
-                  id: 'rapor_wali' as const,
-                  label: 'Data Rapor',
-                  mobileLabel: 'Rapor',
-                  icon: Award,
-                },
-              ]
-            : []),
         ]
       : []),
     ...(isAdminOrPanitia
@@ -534,7 +607,9 @@ export default function App() {
   const schoolName = pengaturan.nama_sekolah || 'SMP Darul Lughah Wal Karomah';
   const activeTab = route.tab;
   const selectedInputTarget = route.inputTarget;
+  const legerSubTab = route.legerSubTab || 'leger';
   const legerInitialKelas = route.legerKelas;
+  const raporSubTab = route.raporSubTab || 'isian';
   const raporInitialKelas = route.raporKelas;
 
   const formatUserRole = (role: SessionUser['role'], kelasWali: string | null) => {
@@ -543,18 +618,16 @@ export default function App() {
   };
 
   const navGridColsClass =
-    navItems.length === 6
-      ? 'grid-cols-6'
-      : navItems.length === 5
-        ? 'grid-cols-5'
-        : navItems.length === 4
-          ? 'grid-cols-4'
-          : 'grid-cols-3';
+    navItems.length >= 5
+      ? 'grid-cols-5'
+      : navItems.length === 4
+        ? 'grid-cols-4'
+        : 'grid-cols-3';
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row">
+    <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row print:block print:bg-white">
       {/* Desktop Left Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 bg-white border-r border-slate-200 min-h-screen sticky top-0 h-screen">
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 bg-white border-r border-slate-200 min-h-screen sticky top-0 h-screen print:hidden">
         <div className="h-16 px-5 border-b border-slate-200 flex items-center gap-2.5">
           {pengaturan.logo_url ? (
             <img
@@ -619,8 +692,8 @@ export default function App() {
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar Contract (Mobile compact <= 56px, Desktop 3-zone) */}
-        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 h-14 lg:h-16 px-3 sm:px-6 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0 lg:hidden">
+        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 h-14 lg:h-16 px-3 sm:px-6 flex items-center justify-between gap-2 print:hidden">
+          <div className="flex items-center gap-2 min-w-0 flex-1 lg:hidden">
             {pengaturan.logo_url ? (
               <img
                 src={pengaturan.logo_url}
@@ -642,15 +715,18 @@ export default function App() {
             {pengaturan.judul_sumatif}
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-3 shrink-0">
             <span
-              className={`inline-flex items-center rounded-lg border px-2 py-1 sm:px-2.5 sm:py-1 text-[10px] sm:text-xs font-semibold whitespace-nowrap ${
+              className={`inline-flex items-center rounded-lg border px-1.5 py-1 sm:px-2.5 sm:py-1 text-[10px] sm:text-xs font-semibold whitespace-nowrap ${
                 pengaturan.input_dibuka
                   ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
                   : 'bg-amber-50 border-amber-300 text-amber-800'
               }`}
             >
-              {pengaturan.input_dibuka ? 'Input Dibuka' : 'Input Ditutup'}
+              <span className="sm:hidden">{pengaturan.input_dibuka ? 'Dibuka' : 'Ditutup'}</span>
+              <span className="hidden sm:inline">
+                {pengaturan.input_dibuka ? 'Input Dibuka' : 'Input Ditutup'}
+              </span>
             </span>
 
             <div className="lg:hidden">
@@ -670,16 +746,18 @@ export default function App() {
         </header>
 
         {/* Scrollable Content */}
-        <main className="flex-1 w-full max-w-7xl mx-auto p-3 sm:p-6 lg:p-8 pb-20 lg:pb-10">
+        <main className="flex-1 w-full max-w-7xl mx-auto p-3 sm:p-6 lg:p-8 pb-20 lg:pb-10 print:p-0 print:m-0 print:max-w-none">
           {activeTab === 'dasbor' && (
             <DashboardView
               key={user.id}
               user={user}
               onGoToInput={() => navigate({tab: 'input', inputTarget: null})}
               onOpenLegerKelas={(kelas) =>
-                navigate({tab: 'leger', inputTarget: null, legerKelas: kelas})
+                navigate({tab: 'leger', legerSubTab: 'leger', inputTarget: null, legerKelas: kelas})
               }
-              onOpenKelengkapan={() => navigate({tab: 'kelengkapan', inputTarget: null})}
+              onOpenKelengkapan={() =>
+                navigate({tab: 'leger', legerSubTab: 'kelengkapan', inputTarget: null})
+              }
               onOpenAdmin={
                 isAdminOrPanitia ? () => navigate({tab: 'admin', inputTarget: null}) : undefined
               }
@@ -692,18 +770,32 @@ export default function App() {
                 key={`${user.id}-${selectedInputTarget.kelas}-${selectedInputTarget.mapelId}`}
                 kelas={selectedInputTarget.kelas}
                 mapelId={selectedInputTarget.mapelId}
-                onBack={() => navigate({tab: 'input', inputTarget: null})}
+                isAdmin={user.role === 'admin'}
+                onBack={() => navigate({tab: 'input', inputTarget: null, kanvasTarget: null})}
+                onUnsavedChange={handleUnsavedChange}
               />
+            ) : route.kanvasTarget ? (
+              <Suspense fallback={<LazyViewFallback />}>
+                <KanvasInputView
+                  key={`${user.id}-kanvas-${route.kanvasTarget.programKelasId}`}
+                  programKelasId={route.kanvasTarget.programKelasId}
+                  onBack={() => navigate({tab: 'input', inputTarget: null, kanvasTarget: null})}
+                  onUnsavedChange={handleUnsavedChange}
+                />
+              </Suspense>
             ) : (
               <TeacherHomeView
                 key={user.id}
                 user={user}
                 pengaturan={pengaturan}
                 onSelectAssignment={(kelas, mapelId) =>
-                  navigate({tab: 'input', inputTarget: {kelas, mapelId}})
+                  navigate({tab: 'input', inputTarget: {kelas, mapelId}, kanvasTarget: null})
+                }
+                onSelectKanvas={(programKelasId) =>
+                  navigate({tab: 'input', inputTarget: null, kanvasTarget: {programKelasId}})
                 }
                 onOpenLegerKelas={(kelas) =>
-                  navigate({tab: 'leger', inputTarget: null, legerKelas: kelas})
+                  navigate({tab: 'leger', legerSubTab: 'leger', inputTarget: null, legerKelas: kelas})
                 }
                 onOpenDashboard={() => navigate({tab: 'dasbor', inputTarget: null})}
                 onOpenAdmin={
@@ -714,26 +806,45 @@ export default function App() {
 
           {activeTab === 'leger' && (
             <Suspense fallback={<LazyViewFallback />}>
-              <LegerRemidiView key={user.id} user={user} initialKelas={legerInitialKelas} />
-            </Suspense>
-          )}
-
-          {activeTab === 'kelengkapan' && canSeeKelengkapan && (
-            <Suspense fallback={<LazyViewFallback />}>
-              <CompletenessView
+              <LegerCekView
                 key={user.id}
                 user={user}
                 pengaturan={pengaturan}
+                activeSubTab={legerSubTab}
+                canSeeKelengkapan={canSeeKelengkapan}
+                initialKelas={legerInitialKelas}
+                onChangeSubTab={(sub) =>
+                  navigate({
+                    tab: 'leger',
+                    legerSubTab: sub,
+                    legerKelas: sub === 'leger' ? legerInitialKelas : undefined,
+                    inputTarget: null,
+                  })
+                }
                 onOpenLegerKelas={(kelas) =>
-                  navigate({tab: 'leger', inputTarget: null, legerKelas: kelas})
+                  navigate({tab: 'leger', legerSubTab: 'leger', legerKelas: kelas, inputTarget: null})
                 }
               />
             </Suspense>
           )}
 
-          {activeTab === 'rapor_wali' && canSeeKelengkapan && isRaporMenuAktif && (
+          {activeTab === 'rapor_wali' && canSeeRaporMenu && (
             <Suspense fallback={<LazyViewFallback />}>
-              <RaporWaliView key={user.id} user={user} initialKelas={raporInitialKelas} />
+              <RaporWaliView
+                key={user.id}
+                user={user}
+                initialKelas={raporInitialKelas}
+                initialPageMode={raporSubTab}
+                onPageModeChange={(mode) =>
+                  commitNavigate({
+                    tab: 'rapor_wali',
+                    raporSubTab: mode,
+                    raporKelas: raporInitialKelas,
+                    inputTarget: null,
+                  })
+                }
+                onUnsavedChange={handleUnsavedChange}
+              />
             </Suspense>
           )}
 
@@ -753,9 +864,9 @@ export default function App() {
       {/* Mobile Fixed Bottom Navigation (Thumb Zone) */}
       <nav
         aria-label="Navigasi utama"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe print:hidden"
       >
-        <div className={`grid ${navGridColsClass} items-center h-13`}>
+        <div className={`grid ${navGridColsClass} items-center h-14`}>
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -764,17 +875,27 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => navigate({tab: item.id, inputTarget: null})}
-                className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
+                className={`h-full px-0.5 flex flex-col items-center justify-center gap-0.5 text-[10px] leading-tight font-medium transition-colors cursor-pointer ${
                   active ? 'text-teal-700 font-semibold' : 'text-slate-500'
                 }`}
               >
-                <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
-                <span className="whitespace-nowrap">{item.mobileLabel}</span>
+                <Icon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+                <span className="whitespace-nowrap truncate max-w-full">{item.mobileLabel}</span>
               </button>
             );
           })}
         </div>
       </nav>
+
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title="Perubahan Belum Disimpan"
+        message={confirmState?.message || ''}
+        confirmLabel={confirmState?.confirmLabel || 'Keluar Tanpa Simpan'}
+        cancelLabel="Batal (Tetap Edit)"
+        onConfirm={() => confirmState?.onConfirm()}
+        onCancel={() => setConfirmState(null)}
+      />
 
       <OfflineIndicator />
     </div>

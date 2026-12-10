@@ -14,12 +14,20 @@ export function PWAInstallButton({compact = false}: {compact?: boolean}) {
       <button
         type="button"
         onClick={install}
-        className={`inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 text-white font-medium hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-          compact ? 'min-h-[40px] px-3 text-xs' : 'min-h-[44px] px-4 py-2 text-sm'
+        aria-label="Pasang Aplikasi"
+        className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg bg-teal-700 text-white font-medium hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+          compact ? 'min-h-[36px] sm:min-h-[40px] px-2.5 sm:px-3 text-[11px] sm:text-xs' : 'min-h-[44px] px-4 py-2 text-sm'
         }`}
       >
-        <Download className="w-4 h-4 shrink-0" />
-        <span>Pasang Aplikasi</span>
+        <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+        {compact ? (
+          <>
+            <span className="sm:hidden">Pasang</span>
+            <span className="hidden sm:inline">Pasang Aplikasi</span>
+          </>
+        ) : (
+          <span>Pasang Aplikasi</span>
+        )}
       </button>
     );
   }
@@ -30,12 +38,20 @@ export function PWAInstallButton({compact = false}: {compact?: boolean}) {
         <button
           type="button"
           onClick={() => setShowIOSGuide(true)}
-          className={`inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white text-slate-700 font-medium hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            compact ? 'min-h-[40px] px-3 text-xs' : 'min-h-[44px] px-4 py-2 text-sm'
+          aria-label="Pasang di HP"
+          className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg border border-slate-300 bg-white text-slate-700 font-medium hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            compact ? 'min-h-[36px] sm:min-h-[40px] px-2.5 sm:px-3 text-[11px] sm:text-xs' : 'min-h-[44px] px-4 py-2 text-sm'
           }`}
         >
-          <Share className="w-4 h-4 shrink-0" />
-          <span>Pasang di HP</span>
+          <Share className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+          {compact ? (
+            <>
+              <span className="sm:hidden">Pasang</span>
+              <span className="hidden sm:inline">Pasang di HP</span>
+            </>
+          ) : (
+            <span>Pasang di HP</span>
+          )}
         </button>
 
         {showIOSGuide && (
@@ -83,7 +99,7 @@ export function OfflineIndicator() {
   return (
     <div
       role="status"
-      className="fixed bottom-20 lg:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 flex items-center gap-2.5 rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-medium text-white shadow-lg max-w-sm"
+      className="fixed bottom-20 lg:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 flex items-center gap-2.5 rounded-xl bg-amber-600 px-4 py-2.5 text-xs font-medium text-white shadow-lg max-w-sm print:hidden"
     >
       <WifiOff className="w-4 h-4 shrink-0" />
       <span>Koneksi internet terputus. Periksa jaringan sebelum menyimpan nilai baru.</span>

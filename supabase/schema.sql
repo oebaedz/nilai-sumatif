@@ -18,6 +18,7 @@ create table if not exists public.smf_kelas (
 create table if not exists public.smf_mapel (
   id uuid primary key default gen_random_uuid(),
   nama text not null unique,
+  nama_rapor text not null default '',
   urutan integer not null default 0,
   kkm integer not null default 75 check (kkm >= 0 and kkm <= 100),
   hanya_sas boolean not null default false,
@@ -25,10 +26,13 @@ create table if not exists public.smf_mapel (
   created_at timestamptz not null default now()
 );
 
+alter table public.smf_mapel add column if not exists nama_rapor text not null default '';
+
 -- 3. Tabel Profiles (Admin, Guru & Panitia)
 create table if not exists public.smf_profiles (
   id uuid primary key default gen_random_uuid(),
   nama text not null unique,
+  nip text not null default '',
   role text not null check (role in ('admin', 'guru', 'panitia')),
   kelas_wali text references public.smf_kelas(nama) on update cascade on delete set null,
   nomor_wa text not null default '',
@@ -38,6 +42,8 @@ create table if not exists public.smf_profiles (
   aktif boolean not null default true,
   created_at timestamptz not null default now()
 );
+
+alter table public.smf_profiles add column if not exists nip text not null default '';
 
 -- 4. Tabel Siswa (Dinamis + Arsip + Identitas Rapor Hal. 1)
 create table if not exists public.smf_siswa (
@@ -109,7 +115,9 @@ create table if not exists public.smf_nilai (
 create table if not exists public.smf_pengaturan (
   id integer primary key default 1 check (id = 1),
   input_dibuka boolean not null default true,
+  input_cp_tp_dibuka boolean not null default true,
   menu_rapor_aktif boolean not null default false,
+  template_massal_aktif boolean not null default false,
   nama_sekolah text not null default 'SMP Darul Lughah Wal Karomah',
   judul_sumatif text not null default 'Asesmen Sumatif Akhir Semester',
   nama_app text not null default 'Nilai Sumatif',
@@ -123,11 +131,15 @@ create table if not exists public.smf_pengaturan (
   tanggal_rapor text not null default '26 Desember 2026',
   nama_kepsek text not null default 'SUCI MULYANA, S.Pd., M.M.',
   nip_kepsek text not null default '',
+  konversi_program jsonb not null default '{"aktif":true,"sumber_mapel_nama":"P2AT","aturan":[{"min":90,"predikat":"Sangat Baik"},{"min":75,"predikat":"Baik"},{"min":0,"predikat":"Cukup"}]}'::jsonb,
+  waha_groups jsonb not null default '[]'::jsonb,
   updated_at timestamptz not null default now()
 );
 
 -- Tambah kolom pengaturan rapor pada instalasi database yang sudah ada
+alter table public.smf_pengaturan add column if not exists input_cp_tp_dibuka boolean not null default true;
 alter table public.smf_pengaturan add column if not exists menu_rapor_aktif boolean not null default false;
+alter table public.smf_pengaturan add column if not exists template_massal_aktif boolean not null default false;
 alter table public.smf_pengaturan add column if not exists npsn text not null default '';
 alter table public.smf_pengaturan add column if not exists alamat_sekolah text not null default '';
 alter table public.smf_pengaturan add column if not exists semester text not null default 'Ganjil';
@@ -136,6 +148,8 @@ alter table public.smf_pengaturan add column if not exists kota_ttd text not nul
 alter table public.smf_pengaturan add column if not exists tanggal_rapor text not null default '26 Desember 2026';
 alter table public.smf_pengaturan add column if not exists nama_kepsek text not null default 'SUCI MULYANA, S.Pd., M.M.';
 alter table public.smf_pengaturan add column if not exists nip_kepsek text not null default '';
+alter table public.smf_pengaturan add column if not exists konversi_program jsonb not null default '{"aktif":true,"sumber_mapel_nama":"P2AT","aturan":[{"min":90,"predikat":"Sangat Baik"},{"min":75,"predikat":"Baik"},{"min":0,"predikat":"Cukup"}]}'::jsonb;
+alter table public.smf_pengaturan add column if not exists waha_groups jsonb not null default '[]'::jsonb;
 
 insert into public.smf_pengaturan (
   id,
@@ -190,6 +204,7 @@ create table if not exists public.smf_rapor_program (
   kategori text not null check (kategori in ('utama', 'kanvas')),
   program text not null check (program in ('Kitab Kuning', 'Tahfizh', 'KANVAS')),
   kelas_program text not null default '',
+  nilai_angka integer check (nilai_angka is null or (nilai_angka >= 0 and nilai_angka <= 100)),
   predikat text not null default '',
   keterangan text not null default '',
   diubah_oleh uuid references public.smf_profiles(id) on delete set null,
@@ -199,6 +214,30 @@ create table if not exists public.smf_rapor_program (
     (kategori = 'utama' and program in ('Kitab Kuning', 'Tahfizh')) or
     (kategori = 'kanvas' and program = 'KANVAS')
   )
+);
+
+alter table public.smf_rapor_program
+  add column if not exists nilai_angka integer
+  check (nilai_angka is null or (nilai_angka >= 0 and nilai_angka <= 100));
+
+-- 8c-2. Tabel Master Kelas Program Unggulan (Kitab Kuning, Tahfizh, KANVAS)
+create table if not exists public.smf_program_kelas (
+  id uuid primary key default gen_random_uuid(),
+  program text not null check (program in ('Kitab Kuning', 'Tahfizh', 'KANVAS')),
+  nama text not null,
+  urutan integer not null default 0,
+  aktif boolean not null default true,
+  created_at timestamptz not null default now(),
+  unique (program, nama)
+);
+
+-- 8c-3. Tabel Pemetaan Mentor KANVAS
+create table if not exists public.smf_mentor_kanvas (
+  id uuid primary key default gen_random_uuid(),
+  mentor_id uuid not null references public.smf_profiles(id) on delete cascade,
+  program_kelas_id uuid not null references public.smf_program_kelas(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  unique (mentor_id, program_kelas_id)
 );
 
 -- 8d. Tabel Rapor — Ekstrakurikuler (Bagian E)
@@ -223,6 +262,32 @@ create table if not exists public.smf_rapor_catatan (
   catatan_wali text not null default '',
   diubah_oleh uuid references public.smf_profiles(id) on delete set null,
   updated_at timestamptz not null default now()
+);
+
+-- 8f. Tabel Tujuan Pembelajaran (TP) per Kelas x Mapel (Fase 2)
+create table if not exists public.smf_tujuan_pembelajaran (
+  id uuid primary key default gen_random_uuid(),
+  kelas text not null references public.smf_kelas(nama) on update cascade on delete cascade,
+  mapel_id uuid not null references public.smf_mapel(id) on delete cascade,
+  urutan integer not null default 1,
+  deskripsi text not null,
+  aktif boolean not null default true,
+  dibuat_oleh uuid references public.smf_profiles(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 8g. Tabel Rapor — Capaian Kompetensi Mapel (Bagian B, Fase 2)
+create table if not exists public.smf_rapor_capaian_mapel (
+  id uuid primary key default gen_random_uuid(),
+  siswa_id uuid not null references public.smf_siswa(id) on delete cascade,
+  mapel_id uuid not null references public.smf_mapel(id) on delete cascade,
+  tp_tercapai_ids jsonb not null default '[]'::jsonb,
+  tp_bimbingan_ids jsonb not null default '[]'::jsonb,
+  deskripsi_capaian text not null default '',
+  diubah_oleh uuid references public.smf_profiles(id) on delete set null,
+  updated_at timestamptz not null default now(),
+  unique (siswa_id, mapel_id)
 );
 
 -- 9. Indeks Performa Kueri & Paginasi
@@ -260,8 +325,26 @@ create index if not exists idx_smf_rapor_profil_siswa
 create index if not exists idx_smf_rapor_program_siswa
   on public.smf_rapor_program (siswa_id);
 
+create index if not exists idx_smf_program_kelas_aktif
+  on public.smf_program_kelas (aktif, program, urutan, nama);
+
+create index if not exists idx_smf_mentor_kanvas_mentor
+  on public.smf_mentor_kanvas (mentor_id);
+
+create index if not exists idx_smf_mentor_kanvas_kelas
+  on public.smf_mentor_kanvas (program_kelas_id);
+
 create index if not exists idx_smf_rapor_ekskul_siswa
   on public.smf_rapor_ekskul (siswa_id, urutan);
+
+create index if not exists idx_smf_tp_kelas_mapel
+  on public.smf_tujuan_pembelajaran (kelas, mapel_id, aktif, urutan);
+
+create index if not exists idx_smf_rapor_capaian_siswa
+  on public.smf_rapor_capaian_mapel (siswa_id);
+
+create index if not exists idx_smf_rapor_capaian_mapel
+  on public.smf_rapor_capaian_mapel (mapel_id);
 
 -- 10. View Nilai Akhir & Status Remidi (Terhitung Otomatis)
 create or replace view public.smf_v_nilai_akhir
@@ -427,5 +510,36 @@ create policy "Service role full access smf_rapor_ekskul"
 drop policy if exists "Service role full access smf_rapor_catatan" on public.smf_rapor_catatan;
 create policy "Service role full access smf_rapor_catatan"
   on public.smf_rapor_catatan for all
+  using (auth.role() = 'service_role')
+  with check (auth.role() = 'service_role');
+
+alter table public.smf_program_kelas enable row level security;
+
+drop policy if exists "Service role full access smf_program_kelas" on public.smf_program_kelas;
+create policy "Service role full access smf_program_kelas"
+  on public.smf_program_kelas for all
+  using (auth.role() = 'service_role')
+  with check (auth.role() = 'service_role');
+
+alter table public.smf_tujuan_pembelajaran enable row level security;
+alter table public.smf_rapor_capaian_mapel enable row level security;
+
+drop policy if exists "Service role full access smf_tujuan_pembelajaran" on public.smf_tujuan_pembelajaran;
+create policy "Service role full access smf_tujuan_pembelajaran"
+  on public.smf_tujuan_pembelajaran for all
+  using (auth.role() = 'service_role')
+  with check (auth.role() = 'service_role');
+
+drop policy if exists "Service role full access smf_rapor_capaian_mapel" on public.smf_rapor_capaian_mapel;
+create policy "Service role full access smf_rapor_capaian_mapel"
+  on public.smf_rapor_capaian_mapel for all
+  using (auth.role() = 'service_role')
+  with check (auth.role() = 'service_role');
+
+alter table public.smf_mentor_kanvas enable row level security;
+
+drop policy if exists "Service role full access smf_mentor_kanvas" on public.smf_mentor_kanvas;
+create policy "Service role full access smf_mentor_kanvas"
+  on public.smf_mentor_kanvas for all
   using (auth.role() = 'service_role')
   with check (auth.role() = 'service_role');
