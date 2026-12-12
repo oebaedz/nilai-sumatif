@@ -22,6 +22,7 @@ import {SetupGuideScreen} from './components/SetupGuideScreen';
 import {TeacherHomeView} from './components/TeacherHomeView';
 import {useToast} from './components/ToastProvider';
 import {apiFetch, clearApiCache, setAuthToken} from './lib/api';
+import {hasPermission} from './lib/permissions';
 import type {PengaturanData, SessionUser, SystemStatus} from './types';
 
 const LegerCekView = lazy(() =>
@@ -428,20 +429,35 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Guard restricted routes when user role or feature switch doesn't allow them
+  // Guard restricted routes when user role, permission, or feature switch doesn't allow them
   useEffect(() => {
     if (!user) return;
-    const isAdminOrPanitia = user.role === 'admin' || user.role === 'panitia';
-    const canSeeKelengkapan = isAdminOrPanitia || Boolean(user.kelas_wali);
-    const canSeeRapor = user.role === 'admin' || (canSeeKelengkapan && Boolean(pengaturan?.menu_rapor_aktif));
-    if (route.tab === 'admin' && !isAdminOrPanitia) {
+    const canSeeAdmin =
+      user.role === 'admin' ||
+      user.role === 'panitia' ||
+      hasPermission(user, pengaturan, 'wa.admin_broadcast') ||
+      hasPermission(user, pengaturan, 'admin.kelola_deadline');
+    const canSeeKelengkapan =
+      hasPermission(user, pengaturan, 'monitoring.kelengkapan_all') || Boolean(user.kelas_wali);
+    const hasAnyRaporPerm =
+      hasPermission(user, pengaturan, 'rapor.isi_non_mapel') ||
+      hasPermission(user, pengaturan, 'rapor.cetak') ||
+      hasPermission(user, pengaturan, 'rapor.edit_identitas');
+    const canSeeRapor =
+      user.role === 'admin' ||
+      (Boolean(pengaturan?.menu_rapor_aktif) &&
+        hasAnyRaporPerm &&
+        (Boolean(user.kelas_wali) ||
+          hasPermission(user, pengaturan, 'monitoring.kelengkapan_all') ||
+          user.role === 'panitia'));
+    if (route.tab === 'admin' && !canSeeAdmin) {
       navigate({tab: 'dasbor', inputTarget: null}, true);
     } else if (route.tab === 'leger' && route.legerSubTab === 'kelengkapan' && !canSeeKelengkapan) {
       navigate({tab: 'leger', legerSubTab: 'leger', inputTarget: null}, true);
     } else if (route.tab === 'rapor_wali' && !canSeeRapor) {
       navigate({tab: 'dasbor', inputTarget: null}, true);
     }
-  }, [user, pengaturan?.menu_rapor_aktif, route.tab, route.legerSubTab, navigate]);
+  }, [user, pengaturan, route.tab, route.legerSubTab, navigate]);
 
   const activeBranding = pengaturan || systemStatus?.pengaturan || cachedBranding;
 
@@ -576,9 +592,24 @@ export default function App() {
     );
   }
 
-  const isAdminOrPanitia = user.role === 'admin' || user.role === 'panitia';
-  const canSeeKelengkapan = isAdminOrPanitia || Boolean(user.kelas_wali);
-  const canSeeRaporMenu = user.role === 'admin' || (canSeeKelengkapan && Boolean(pengaturan.menu_rapor_aktif));
+  const canSeeAdmin =
+    user.role === 'admin' ||
+    user.role === 'panitia' ||
+    hasPermission(user, pengaturan, 'wa.admin_broadcast') ||
+    hasPermission(user, pengaturan, 'admin.kelola_deadline');
+  const canSeeKelengkapan =
+    hasPermission(user, pengaturan, 'monitoring.kelengkapan_all') || Boolean(user.kelas_wali);
+  const hasAnyRaporPerm =
+    hasPermission(user, pengaturan, 'rapor.isi_non_mapel') ||
+    hasPermission(user, pengaturan, 'rapor.cetak') ||
+    hasPermission(user, pengaturan, 'rapor.edit_identitas');
+  const canSeeRaporMenu =
+    user.role === 'admin' ||
+    (Boolean(pengaturan.menu_rapor_aktif) &&
+      hasAnyRaporPerm &&
+      (Boolean(user.kelas_wali) ||
+        hasPermission(user, pengaturan, 'monitoring.kelengkapan_all') ||
+        user.role === 'panitia'));
   const navItems: Array<{id: MainNavTab; label: string; mobileLabel: string; icon: typeof LayoutDashboard}> = [
     {id: 'dasbor', label: 'Dasbor', mobileLabel: 'Dasbor', icon: LayoutDashboard},
     {id: 'input', label: 'Input Nilai', mobileLabel: 'Input', icon: ClipboardList},
@@ -598,7 +629,7 @@ export default function App() {
           },
         ]
       : []),
-    ...(isAdminOrPanitia
+    ...(canSeeAdmin
       ? [{id: 'admin' as const, label: 'Admin', mobileLabel: 'Admin', icon: Shield}]
       : []),
   ];
@@ -751,6 +782,7 @@ export default function App() {
             <DashboardView
               key={user.id}
               user={user}
+              pengaturan={pengaturan}
               onGoToInput={() => navigate({tab: 'input', inputTarget: null})}
               onOpenLegerKelas={(kelas) =>
                 navigate({tab: 'leger', legerSubTab: 'leger', inputTarget: null, legerKelas: kelas})
@@ -759,7 +791,7 @@ export default function App() {
                 navigate({tab: 'leger', legerSubTab: 'kelengkapan', inputTarget: null})
               }
               onOpenAdmin={
-                isAdminOrPanitia ? () => navigate({tab: 'admin', inputTarget: null}) : undefined
+                canSeeAdmin ? () => navigate({tab: 'admin', inputTarget: null}) : undefined
               }
             />
           )}
@@ -799,7 +831,7 @@ export default function App() {
                 }
                 onOpenDashboard={() => navigate({tab: 'dasbor', inputTarget: null})}
                 onOpenAdmin={
-                  isAdminOrPanitia ? () => navigate({tab: 'admin', inputTarget: null}) : undefined
+                  canSeeAdmin ? () => navigate({tab: 'admin', inputTarget: null}) : undefined
                 }
               />
             ))}
@@ -833,6 +865,7 @@ export default function App() {
               <RaporWaliView
                 key={user.id}
                 user={user}
+                pengaturan={pengaturan}
                 initialKelas={raporInitialKelas}
                 initialPageMode={raporSubTab}
                 onPageModeChange={(mode) =>
@@ -848,12 +881,13 @@ export default function App() {
             </Suspense>
           )}
 
-          {activeTab === 'admin' && isAdminOrPanitia && (
+          {activeTab === 'admin' && canSeeAdmin && (
             <Suspense fallback={<LazyViewFallback />}>
               <AdminHubView
+                user={user}
                 pengaturan={pengaturan}
                 currentUserId={user.id}
-                readOnly={user.role === 'panitia'}
+                readOnly={user.role !== 'admin'}
                 onPengaturanChanged={(next) => setPengaturan(next)}
               />
             </Suspense>

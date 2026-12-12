@@ -33,6 +33,16 @@ import {
   normalizeKonversiConfig,
 } from '../src/lib/programKonversi.js';
 import {
+  hasPermission,
+  normalizeAccountOverride,
+  normalizeRoleAccessMatrix,
+} from '../src/lib/permissions.js';
+import {
+  getMapelDeadlineStatus,
+  normalizeDateInput,
+  normalizeDeadlineInput,
+} from '../src/lib/deadline.js';
+import {
   computeNilaiAkhir,
   isInputLengkap,
   isRemidi,
@@ -266,12 +276,78 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
     role: profile.role,
     kelas_wali: profile.kelas_wali,
     nomor_wa: profile.nomor_wa || '',
+    akses_override: profile.akses_override || {},
   };
   next();
 }
 
 function isAdminOrPanitia(user?: SessionUser): boolean {
   return user?.role === 'admin' || user?.role === 'panitia';
+}
+
+function evaluateRtRphEditAccess(params: {
+  user: SessionUser;
+  pengaturan: Awaited<ReturnType<typeof dbGetPengaturan>>;
+  mapel: Pick<MapelItem, 'nama' | 'hanya_sas' | 'tanggal_ujian' | 'deadline_rt_rph'>;
+  kelas: string;
+  isAssignedTeacher: boolean;
+  nowMs?: number;
+}): {canEdit: boolean; reason?: string} {
+  const {user, pengaturan, mapel, kelas, isAssignedTeacher, nowMs = Date.now()} = params;
+
+  if (mapel.hanya_sas) {
+    return {
+      canEdit: false,
+      reason: `Mata pelajaran ${mapel.nama} hanya menggunakan nilai ASAS.`,
+    };
+  }
+
+  if (user.role === 'admin') {
+    return {canEdit: true};
+  }
+
+  const canEditOwn = hasPermission(user, pengaturan, 'nilai.edit_own');
+  const canEditWaliAll = hasPermission(user, pengaturan, 'nilai.edit_wali_all');
+  const canBypassDeadline = hasPermission(user, pengaturan, 'nilai.bypass_deadline');
+  const isWaliOfClass = Boolean(user.kelas_wali && user.kelas_wali === kelas);
+
+  const allowedOwn = Boolean(isAssignedTeacher && canEditOwn);
+  const allowedWali = Boolean(isWaliOfClass && canEditWaliAll);
+
+  if (!allowedOwn && !allowedWali) {
+    return {
+      canEdit: false,
+      reason:
+        user.role === 'panitia'
+          ? 'Akun Anda tidak memiliki izin mengedit nilai RT/RPH pada kelas dan mapel ini.'
+          : 'Anda tidak memiliki izin mengedit nilai RT/RPH untuk kelas & mapel ini.',
+    };
+  }
+
+  if (canBypassDeadline) {
+    return {canEdit: true};
+  }
+
+  if (!pengaturan.input_dibuka) {
+    if (allowedWali) {
+      return {canEdit: true};
+    }
+    return {
+      canEdit: false,
+      reason:
+        'Periode input nilai saat ini ditutup oleh Admin (hanya Wali Kelas berwenang atau akun dengan izin bypass yang dapat mengubah).',
+    };
+  }
+
+  const deadlineInfo = getMapelDeadlineStatus(mapel, nowMs);
+  if (deadlineInfo.has_deadline && deadlineInfo.is_expired) {
+    return {
+      canEdit: false,
+      reason: `Tenggat pengisian nilai RT/RPH mapel ${mapel.nama} telah berakhir pada ${deadlineInfo.deadline_label}.`,
+    };
+  }
+
+  return {canEdit: true};
 }
 
 function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
@@ -433,6 +509,7 @@ export function createApiApp(): express.Express {
         role: created.role,
         kelas_wali: created.kelas_wali,
         nomor_wa: created.nomor_wa,
+        akses_override: created.akses_override || {},
       } satisfies SessionUser,
       pengaturan,
     });
@@ -518,6 +595,7 @@ export function createApiApp(): express.Express {
         role: profile.role,
         kelas_wali: profile.kelas_wali,
         nomor_wa: profile.nomor_wa || '',
+        akses_override: profile.akses_override || {},
       } satisfies SessionUser,
       pengaturan,
     });
@@ -559,10 +637,13 @@ export function createApiApp(): express.Express {
       dbListAllTpSummary(),
     ]);
 
+    const hasScopeAll =
+      user.role === 'admin' || hasPermission(user, pengaturan, 'monitoring.kelengkapan_all');
+
     let siswaRows: Awaited<ReturnType<typeof dbListSiswa>> = [];
     let nilaiRows: Awaited<ReturnType<typeof dbListNilai>> = [];
     let capaianRows: Array<{siswa_id: string; mapel_id: string; deskripsi_capaian: string}> = [];
-    if (isAdminOrPanitia(user)) {
+    if (hasScopeAll) {
       const [sRows, nRows, cRes] = await Promise.all([
         dbListSiswa(),
         dbListNilai(),
@@ -619,7 +700,7 @@ export function createApiApp(): express.Express {
     for (const k of kelasRows) {
       for (const m of mapelRows) {
         const key = `${k.nama}|${m.id}`;
-        if (isAdminOrPanitia(user) || userTaughtPairs.has(key)) {
+        if (hasScopeAll || userTaughtPairs.has(key)) {
           activePairs.push({kelas: k.nama, mapel: m});
         }
       }
@@ -641,6 +722,8 @@ export function createApiApp(): express.Express {
         mapel_id: m.id,
         mapel_nama: m.nama,
         hanya_sas: m.hanya_sas,
+        tanggal_ujian: m.tanggal_ujian || '',
+        deadline_rt_rph: m.deadline_rt_rph || '',
         kkm: m.kkm,
         total_siswa: 0,
         rt_rph_terisi: 0,
@@ -827,7 +910,7 @@ export function createApiApp(): express.Express {
     const payload: DashboardData = {
       pengaturan,
       summary: {
-        total_siswa: isAdminOrPanitia(user) ? siswaRows.length : distinctStudentsInScope.size,
+        total_siswa: hasScopeAll ? siswaRows.length : distinctStudentsInScope.size,
         total_guru: profiles.filter((p) => p.aktif && p.role === 'guru').length,
         total_pasangan: activePairs.filter((p) => (siswaByKelas.get(p.kelas) || []).length > 0).length,
         rt_rph_persen: rtRphEligibleTotal > 0 ? Math.round((rtRphDoneTotal / rtRphEligibleTotal) * 100) : 0,
@@ -859,20 +942,23 @@ export function createApiApp(): express.Express {
         dbListMentorKanvas(),
       ]);
 
+    const hasMonitoringAll =
+      user.role === 'admin' || hasPermission(user, pengaturan, 'monitoring.kelengkapan_all');
+    const nowMs = Date.now();
     const kelasMap = new Map(kelasRows.map((k) => [k.nama, k]));
     const userMentoredPkIds = new Set(
       mentorBundle.rows.filter((m) => m.mentor_id === user.id).map((m) => m.program_kelas_id)
     );
     const activeKanvasClasses = pkBundle.rows.filter((pk) => pk.program === 'KANVAS');
     const needKanvasData =
-      activeKanvasClasses.length > 0 && (isAdminOrPanitia(user) || userMentoredPkIds.size > 0);
+      activeKanvasClasses.length > 0 && (hasMonitoringAll || userMentoredPkIds.size > 0);
 
     let siswaRows: Awaited<ReturnType<typeof dbListSiswa>> = [];
     let allActiveSiswaForKanvas: Awaited<ReturnType<typeof dbListSiswa>> = [];
     let allRaporProgramRows: Awaited<ReturnType<typeof dbListAllRaporProgram>>['rows'] = [];
     let nilaiRows: Awaited<ReturnType<typeof dbListNilai>> = [];
     let capaianRows: Array<{siswa_id: string; mapel_id: string; deskripsi_capaian: string}> = [];
-    if (isAdminOrPanitia(user)) {
+    if (hasMonitoringAll) {
       const [sRows, nRows, cRes, progRes] = await Promise.all([
         dbListSiswa(),
         dbListNilai(),
@@ -951,7 +1037,7 @@ export function createApiApp(): express.Express {
     const pairKeys = new Set<string>();
     const pairs: Array<{kelas: string; mapel_id: string}> = [];
 
-    if (isAdminOrPanitia(user)) {
+    if (hasMonitoringAll) {
       for (const k of kelasRows) {
         for (const m of mapelRows) {
           const key = `${k.nama}|${m.id}`;
@@ -970,7 +1056,6 @@ export function createApiApp(): express.Express {
           pairs.push({kelas: m.kelas, mapel_id: m.mapel_id});
         }
       }
-      // For Wali Kelas, also include all other active subjects in their own kelas_wali
       if (user.kelas_wali && kelasMap.has(user.kelas_wali)) {
         for (const m of mapelRows) {
           const key = `${user.kelas_wali}|${m.id}`;
@@ -982,6 +1067,7 @@ export function createApiApp(): express.Express {
       }
     }
 
+    const canEditSasGlobal = hasPermission(user, pengaturan, 'nilai.edit_asas');
     const cards: TeachingAssignmentCard[] = [];
     for (const p of pairs) {
       const kInfo = kelasMap.get(p.kelas);
@@ -1025,15 +1111,18 @@ export function createApiApp(): express.Express {
       const assignedGurus = guruByPair.get(key) || [];
       const isMappedTeacher = userTaughtSet.has(key);
       const isOwnSubject = user.role === 'admin' ? true : isMappedTeacher;
-      const isWaliOfClass = user.role !== 'panitia' && user.kelas_wali === kInfo.nama;
-      const canEdit =
-        user.role === 'admin'
-          ? true
-          : user.role === 'panitia'
-            ? !mInfo.hanya_sas && Boolean(pengaturan.input_dibuka && isMappedTeacher)
-            : !mInfo.hanya_sas &&
-              ((pengaturan.input_dibuka && isOwnSubject) ||
-                (!pengaturan.input_dibuka && isWaliOfClass));
+      const rtRphAccess = evaluateRtRphEditAccess({
+        user,
+        pengaturan,
+        mapel: mInfo,
+        kelas: kInfo.nama,
+        isAssignedTeacher: isMappedTeacher,
+        nowMs,
+      });
+      const canEdit = mInfo.hanya_sas
+        ? canEditSasGlobal
+        : rtRphAccess.canEdit || canEditSasGlobal;
+      const deadlineStatus = getMapelDeadlineStatus(mInfo, nowMs);
 
       cards.push({
         kelas: kInfo.nama,
@@ -1043,6 +1132,9 @@ export function createApiApp(): express.Express {
         mapel_urutan: mInfo.urutan,
         kkm: mInfo.kkm,
         hanya_sas: mInfo.hanya_sas,
+        tanggal_ujian: mInfo.tanggal_ujian || '',
+        deadline_rt_rph: mInfo.deadline_rt_rph || '',
+        deadline_status: deadlineStatus,
         total_siswa: sIds.length,
         rt_rph_terisi: rtRphTerisi,
         sas_terisi: sasTerisi,
@@ -1059,6 +1151,7 @@ export function createApiApp(): express.Express {
               : 'Belum ada pengampu',
         is_own_subject: isOwnSubject,
         can_edit: canEdit,
+        edit_reason: canEdit ? undefined : rtRphAccess.reason,
         tp_count: tpRes.counts.get(key) || 0,
         capaian_terisi: capaianTerisi,
       });
@@ -1097,7 +1190,7 @@ export function createApiApp(): express.Express {
         kanvasRowsByKelas.set(kName, entry);
       }
 
-      const visibleKanvasClasses = isAdminOrPanitia(user)
+      const visibleKanvasClasses = hasMonitoringAll
         ? activeKanvasClasses
         : activeKanvasClasses.filter((pk) => userMentoredPkIds.has(pk.id));
 
@@ -1142,9 +1235,7 @@ export function createApiApp(): express.Express {
     const [mapel, pengaturan, userMappings, siswaList] = await Promise.all([
       dbGetMapelById(mapelId),
       dbGetPengaturan(),
-      user.role === 'guru' || user.role === 'panitia'
-        ? dbListGuruMapel(user.id)
-        : Promise.resolve([]),
+      user.role === 'admin' ? Promise.resolve([]) : dbListGuruMapel(user.id),
       dbListSiswa(kelas),
     ]);
 
@@ -1154,19 +1245,24 @@ export function createApiApp(): express.Express {
     }
 
     const hasAssignment = userMappings.some((m) => m.kelas === kelas && m.mapel_id === mapelId);
-    const isWaliOfClass = user.role !== 'panitia' && user.kelas_wali === kelas;
+    const hasMonitoringAll =
+      user.role === 'admin' || hasPermission(user, pengaturan, 'monitoring.kelengkapan_all');
+    const isWaliOfClass = Boolean(user.kelas_wali && user.kelas_wali === kelas);
 
-    if (!isAdminOrPanitia(user) && !hasAssignment && !isWaliOfClass) {
+    if (!hasMonitoringAll && !hasAssignment && !isWaliOfClass) {
       res.status(403).json({error: 'Anda tidak memiliki akses ke kelas dan mata pelajaran ini.'});
       return;
     }
 
-    const canEditSas = user.role === 'admin';
-    const canEditRtRph =
-      !mapel.hanya_sas &&
-      (user.role === 'admin' ||
-        (pengaturan.input_dibuka && hasAssignment) ||
-        (!pengaturan.input_dibuka && isWaliOfClass));
+    const canEditSas = user.role === 'admin' || hasPermission(user, pengaturan, 'nilai.edit_asas');
+    const rtRphAccess = evaluateRtRphEditAccess({
+      user,
+      pengaturan,
+      mapel,
+      kelas,
+      isAssignedTeacher: hasAssignment,
+    });
+    const canEditRtRph = rtRphAccess.canEdit;
 
     const siswaIds = siswaList.map((s) => s.id);
     const nilaiList = await dbListNilai({mapelId, siswaIds});
@@ -1199,6 +1295,7 @@ export function createApiApp(): express.Express {
       pengaturan,
       can_edit_sas: canEditSas,
       can_edit_rt_rph: canEditRtRph,
+      rt_rph_edit_reason: rtRphAccess.reason,
       rows,
     });
   });
@@ -1234,8 +1331,8 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    if (hasSas && user.role !== 'admin') {
-      res.status(403).json({error: 'Hanya Admin yang boleh mengubah nilai ASAS.'});
+    if (hasSas && !hasPermission(user, pengaturan, 'nilai.edit_asas')) {
+      res.status(403).json({error: 'Anda tidak memiliki izin mengubah nilai ASAS.'});
       return;
     }
 
@@ -1245,36 +1342,20 @@ export function createApiApp(): express.Express {
     }
 
     if (hasRt || hasRph) {
-      if (user.role !== 'admin') {
-        if (user.role === 'panitia') {
-          if (!pengaturan.input_dibuka) {
-            res.status(403).json({
-              error:
-                'Input sudah ditutup. Akun Panitia hanya dapat mengisi nilai mapel yang diampu saat input dibuka.',
-            });
-            return;
-          }
-          const mappings = await dbListGuruMapel(user.id);
-          const hasAssign = mappings.some((m) => m.kelas === siswa.kelas && m.mapel_id === mapelId);
-          if (!hasAssign) {
-            res.status(403).json({
-              error: 'Peran Panitia bersifat hanya-baca untuk kelas dan mapel yang tidak Anda ampu.',
-            });
-            return;
-          }
-        } else if (pengaturan.input_dibuka) {
-          const mappings = await dbListGuruMapel(user.id);
-          const hasAssign = mappings.some((m) => m.kelas === siswa.kelas && m.mapel_id === mapelId);
-          if (!hasAssign) {
-            res.status(403).json({error: 'Anda hanya dapat mengedit RT/RPH untuk kelas dan mapel yang Anda ampu.'});
-            return;
-          }
-        } else if (user.kelas_wali !== siswa.kelas) {
-          res.status(403).json({
-            error: 'Input sudah ditutup. Hanya Wali Kelas yang bersangkutan atau Admin yang dapat mengedit nilai.',
-          });
-          return;
-        }
+      const mappings = user.role === 'admin' ? [] : await dbListGuruMapel(user.id);
+      const hasAssign = mappings.some((m) => m.kelas === siswa.kelas && m.mapel_id === mapelId);
+      const rtRphAccess = evaluateRtRphEditAccess({
+        user,
+        pengaturan,
+        mapel,
+        kelas: siswa.kelas,
+        isAssignedTeacher: hasAssign,
+      });
+      if (!rtRphAccess.canEdit) {
+        res.status(403).json({
+          error: rtRphAccess.reason || 'Anda tidak diizinkan mengubah nilai RT/RPH mapel ini.',
+        });
+        return;
       }
     }
 
@@ -1349,11 +1430,12 @@ export function createApiApp(): express.Express {
       dbListMapel(true),
     ]);
 
+    const hasMonitoringAll =
+      user.role === 'admin' || hasPermission(user, pengaturan, 'monitoring.kelengkapan_all');
     const taughtClassSet = new Set(userMappings.map((m) => m.kelas));
-    const accessibleKelas =
-      isAdminOrPanitia(user)
-        ? allKelas
-        : allKelas.filter((k) => user.kelas_wali === k.nama || taughtClassSet.has(k.nama));
+    const accessibleKelas = hasMonitoringAll
+      ? allKelas
+      : allKelas.filter((k) => user.kelas_wali === k.nama || taughtClassSet.has(k.nama));
 
     if (accessibleKelas.length === 0) {
       res.status(403).json({error: 'Belum ada kelas yang terhubung dengan akun Anda.'});
@@ -1375,13 +1457,13 @@ export function createApiApp(): express.Express {
     const taughtMapelIds = userMappings.filter((m) => m.kelas === kelas).map((m) => m.mapel_id);
     const isWaliOfClass = user.kelas_wali === kelas;
 
-    if (!isAdminOrPanitia(user) && !isWaliOfClass && taughtMapelIds.length === 0) {
+    if (!hasMonitoringAll && !isWaliOfClass && taughtMapelIds.length === 0) {
       res.status(403).json({error: 'Anda tidak memiliki akses leger untuk kelas ini.'});
       return;
     }
 
     const visibleMapel =
-      isAdminOrPanitia(user) || isWaliOfClass
+      hasMonitoringAll || isWaliOfClass
         ? activeMapel
         : activeMapel.filter((m) => taughtMapelIds.includes(m.id));
 
@@ -1425,16 +1507,26 @@ export function createApiApp(): express.Express {
       };
     });
 
+    const nowMs = Date.now();
+    const editableMapelIds = visibleMapel
+      .filter((m) => {
+        const access = evaluateRtRphEditAccess({
+          user,
+          pengaturan,
+          mapel: m,
+          kelas,
+          isAssignedTeacher: taughtMapelIds.includes(m.id),
+          nowMs,
+        });
+        return access.canEdit;
+      })
+      .map((m) => m.id);
+
+    const canEditWaliAll = hasPermission(user, pengaturan, 'nilai.edit_wali_all');
     const canEditAllRtRph =
-      user.role !== 'panitia' &&
-      (user.role === 'admin' || (!pengaturan.input_dibuka && isWaliOfClass));
-    const editableMapelIds = canEditAllRtRph
-      ? visibleMapel.filter((m) => !m.hanya_sas).map((m) => m.id)
-      : pengaturan.input_dibuka
-        ? visibleMapel
-            .filter((m) => !m.hanya_sas && taughtMapelIds.includes(m.id))
-            .map((m) => m.id)
-        : [];
+      user.role === 'admin' ||
+      (isWaliOfClass && canEditWaliAll && (!pengaturan.input_dibuka || editableMapelIds.length > 0));
+    const canEditSas = user.role === 'admin' || hasPermission(user, pengaturan, 'nilai.edit_asas');
 
     res.json({
       kelas,
@@ -1442,7 +1534,7 @@ export function createApiApp(): express.Express {
       mapel_list: visibleMapel,
       students,
       can_edit_all_rt_rph: canEditAllRtRph,
-      can_edit_sas: user.role === 'admin',
+      can_edit_sas: canEditSas,
       editable_mapel_ids: editableMapelIds,
       accessible_kelas: accessibleKelas,
     });
@@ -1454,15 +1546,18 @@ export function createApiApp(): express.Express {
     const filterKelas = String(req.query.kelas || '').trim();
     const filterMapelId = String(req.query.mapelId || '').trim();
 
-    const [userMappings, mapelRows] = await Promise.all([
-      isAdminOrPanitia(user) ? Promise.resolve([]) : dbListGuruMapel(user.id),
+    const [pengaturan, userMappings, mapelRows] = await Promise.all([
+      dbGetPengaturan(),
+      user.role === 'admin' ? Promise.resolve([]) : dbListGuruMapel(user.id),
       dbListMapel(true),
     ]);
+    const hasMonitoringAll =
+      user.role === 'admin' || hasPermission(user, pengaturan, 'monitoring.kelengkapan_all');
 
     let siswaRows: Awaited<ReturnType<typeof dbListSiswa>> = [];
     if (filterKelas) {
       siswaRows = await dbListSiswa(filterKelas);
-    } else if (isAdminOrPanitia(user)) {
+    } else if (hasMonitoringAll) {
       siswaRows = await dbListSiswa();
     } else {
       const relevantKelas = Array.from(
@@ -1492,7 +1587,7 @@ export function createApiApp(): express.Express {
     for (const s of siswaRows) {
       for (const m of mapelRows) {
         if (filterMapelId && m.id !== filterMapelId) continue;
-        if (!isAdminOrPanitia(user)) {
+        if (!hasMonitoringAll) {
           const allowed = user.kelas_wali === s.kelas || taughtPairs.has(`${s.kelas}|${m.id}`);
           if (!allowed) continue;
         }
@@ -1522,17 +1617,9 @@ export function createApiApp(): express.Express {
     res.json({items});
   });
 
-  // F5: Completeness Matrix (Admin = all classes, Wali Kelas = own kelas_wali only, Regular Guru = 403)
+  // F5: Completeness Matrix
   app.get('/api/kelengkapan', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.user!;
-
-    if (user.role === 'guru' && !user.kelas_wali) {
-      res.status(403).json({
-        error: 'Menu Kelengkapan hanya tersedia untuk Wali Kelas, Panitia, dan Admin.',
-      });
-      return;
-    }
-
     const [pengaturan, kelasRows, mapelRows, mappings, profiles, tpRes] = await Promise.all([
       dbGetPengaturan(),
       dbListKelas(true),
@@ -1542,10 +1629,19 @@ export function createApiApp(): express.Express {
       dbListAllTpSummary(),
     ]);
 
+    const hasMonitoringAll =
+      user.role === 'admin' || hasPermission(user, pengaturan, 'monitoring.kelengkapan_all');
+    if (!hasMonitoringAll && !user.kelas_wali) {
+      res.status(403).json({
+        error: 'Menu Kelengkapan hanya tersedia untuk Wali Kelas, Panitia, atau akun berizin monitoring.',
+      });
+      return;
+    }
+
     let siswaRows: Awaited<ReturnType<typeof dbListSiswa>> = [];
     let nilaiRows: Awaited<ReturnType<typeof dbListNilai>> = [];
     let capaianRows: Array<{siswa_id: string; mapel_id: string; deskripsi_capaian: string}> = [];
-    if (isAdminOrPanitia(user)) {
+    if (hasMonitoringAll) {
       const [sRows, nRows, cRes] = await Promise.all([
         dbListSiswa(),
         dbListNilai(),
@@ -1579,7 +1675,7 @@ export function createApiApp(): express.Express {
     }
 
     const visibleKelas = kelasRows.filter((k) => {
-      if (isAdminOrPanitia(user)) return true;
+      if (hasMonitoringAll) return true;
       return user.kelas_wali === k.nama;
     });
 
@@ -1800,6 +1896,13 @@ export function createApiApp(): express.Express {
       }
       updates.waha_groups = normalizeWahaGroups(rawGroups);
     }
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'akses_peran')) {
+      if (!req.body?.akses_peran || typeof req.body.akses_peran !== 'object') {
+        res.status(400).json({error: 'Format matriks hak akses peran tidak valid.'});
+        return;
+      }
+      updates.akses_peran = normalizeRoleAccessMatrix(req.body.akses_peran);
+    }
 
     const updated = await dbUpdatePengaturan(updates);
     res.json({pengaturan: updated});
@@ -1858,16 +1961,30 @@ export function createApiApp(): express.Express {
     res.json(result);
   });
 
-  // Dynamic Mapel CRUD & KKM
-  app.get('/api/admin/mapel', requireAuth, requireAdminRead, async (_req: AuthedRequest, res) => {
-    const {rows, migration_required} = await dbListMapelWithMeta(false);
-    res.json({mapel: rows, migration_required});
+  // Dynamic Mapel CRUD, KKM & Jadwal Deadline
+  app.get('/api/admin/mapel', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const pengaturan = await dbGetPengaturan();
+    if (!isAdminOrPanitia(user) && !hasPermission(user, pengaturan, 'admin.kelola_deadline')) {
+      res.status(403).json({error: 'Anda tidak memiliki izin melihat daftar mata pelajaran.'});
+      return;
+    }
+    const {rows, migration_required, deadline_migration_required} = await dbListMapelWithMeta(false);
+    res.json({mapel: rows, migration_required, deadline_migration_required});
   });
 
   app.post('/api/admin/mapel', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const nama = String(req.body?.nama || '').trim();
     const namaRapor =
       typeof req.body?.nama_rapor === 'string' ? req.body.nama_rapor.trim() : undefined;
+    const tanggalUjian =
+      typeof req.body?.tanggal_ujian === 'string'
+        ? normalizeDateInput(req.body.tanggal_ujian)
+        : undefined;
+    const deadlineRtRph =
+      typeof req.body?.deadline_rt_rph === 'string'
+        ? normalizeDeadlineInput(req.body.deadline_rt_rph)
+        : undefined;
     const urutan = Number.isFinite(Number(req.body?.urutan)) ? Number(req.body.urutan) : 99;
     const kkmParsed = parseScoreValue(req.body?.kkm ?? 75);
     const hanyaSas = Boolean(req.body?.hanya_sas);
@@ -1884,6 +2001,8 @@ export function createApiApp(): express.Express {
     const mapel = await dbUpsertMapel({
       nama,
       ...(namaRapor !== undefined ? {nama_rapor: namaRapor} : {}),
+      ...(tanggalUjian !== undefined ? {tanggal_ujian: tanggalUjian} : {}),
+      ...(deadlineRtRph !== undefined ? {deadline_rt_rph: deadlineRtRph} : {}),
       urutan,
       kkm: kkmParsed.value,
       hanya_sas: hanyaSas,
@@ -1898,6 +2017,24 @@ export function createApiApp(): express.Express {
     }
     if (typeof req.body?.nama_rapor === 'string') {
       updates.nama_rapor = req.body.nama_rapor.trim();
+    }
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'tanggal_ujian')) {
+      const raw = String(req.body?.tanggal_ujian ?? '').trim();
+      const norm = normalizeDateInput(raw);
+      if (raw && !norm) {
+        res.status(400).json({error: 'Format tanggal ujian tidak valid (gunakan YYYY-MM-DD).'});
+        return;
+      }
+      updates.tanggal_ujian = norm;
+    }
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'deadline_rt_rph')) {
+      const raw = String(req.body?.deadline_rt_rph ?? '').trim();
+      const norm = normalizeDeadlineInput(raw);
+      if (raw && !norm) {
+        res.status(400).json({error: 'Format batas waktu RT/RPH tidak valid.'});
+        return;
+      }
+      updates.deadline_rt_rph = norm;
     }
     if (Number.isFinite(Number(req.body?.urutan))) {
       updates.urutan = Number(req.body.urutan);
@@ -1920,6 +2057,46 @@ export function createApiApp(): express.Express {
     res.json({mapel});
   });
 
+  // Bulk or delegated update for mapel exam dates & RT/RPH deadlines
+  app.put('/api/admin/mapel-deadlines', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const pengaturan = await dbGetPengaturan();
+    if (!hasPermission(user, pengaturan, 'admin.kelola_deadline')) {
+      res.status(403).json({error: 'Anda tidak memiliki izin mengelola jadwal ujian & deadline mapel.'});
+      return;
+    }
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    if (items.length === 0) {
+      res.status(400).json({error: 'Tidak ada jadwal mapel yang dikirim.'});
+      return;
+    }
+
+    const updated: MapelItem[] = [];
+    for (const item of items) {
+      const id = String(item?.id || '').trim();
+      if (!id) continue;
+      const rawTanggal = String(item?.tanggal_ujian ?? '').trim();
+      const rawDeadline = String(item?.deadline_rt_rph ?? '').trim();
+      const normTanggal = normalizeDateInput(rawTanggal);
+      const normDeadline = normalizeDeadlineInput(rawDeadline);
+      if (rawTanggal && !normTanggal) {
+        res.status(400).json({error: `Format tanggal ujian tidak valid: "${rawTanggal}".`});
+        return;
+      }
+      if (rawDeadline && !normDeadline) {
+        res.status(400).json({error: `Format deadline RT/RPH tidak valid: "${rawDeadline}".`});
+        return;
+      }
+      const saved = await dbUpdateMapel(id, {
+        tanggal_ujian: normTanggal,
+        deadline_rt_rph: normDeadline,
+      });
+      updated.push(saved);
+    }
+
+    res.json({mapel: updated, saved: updated.length});
+  });
+
   app.post('/api/admin/mapel/reorder', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
     const rawIds = req.body?.ordered_ids;
     if (!Array.isArray(rawIds) || rawIds.length === 0) {
@@ -1938,10 +2115,11 @@ export function createApiApp(): express.Express {
 
   // Admin: Manage Guru, Panitia & Admin Profiles
   app.get('/api/admin/profiles', requireAuth, requireAdminRead, async (_req: AuthedRequest, res) => {
-    const {rows, migration_required} = await dbListProfilesWithMeta(false);
+    const {rows, migration_required, override_migration_required} = await dbListProfilesWithMeta(false);
     res.json({
       profiles: rows.map(({pin_hash: _ignored, ...rest}) => rest),
       migration_required,
+      override_migration_required,
     });
   });
 
@@ -2008,6 +2186,14 @@ export function createApiApp(): express.Express {
       updates.pin_hash = hashPin(newPin);
       updates.terkunci = false;
       updates.gagal_login = 0;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'akses_override')) {
+      if (req.body.akses_override !== null && typeof req.body.akses_override !== 'object') {
+        res.status(400).json({error: 'Format override hak akses akun tidak valid.'});
+        return;
+      }
+      updates.akses_override = normalizeAccountOverride(req.body.akses_override);
     }
 
     const profile = await dbUpdateProfile(req.params.id, updates);
@@ -2147,7 +2333,13 @@ export function createApiApp(): express.Express {
   });
 
   // Admin & Wali Kelas: Student Identity for Rapor Halaman 1
-  app.get('/api/admin/siswa-identitas', requireAuth, requireAdminRead, async (req: AuthedRequest, res) => {
+  app.get('/api/admin/siswa-identitas', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const pengaturan = await dbGetPengaturan();
+    if (!isAdminOrPanitia(user) && !hasPermission(user, pengaturan, 'rapor.edit_identitas')) {
+      res.status(403).json({error: 'Anda tidak memiliki izin melihat daftar identitas siswa.'});
+      return;
+    }
     const filterKelas = typeof req.query.kelas === 'string' ? req.query.kelas.trim() : undefined;
     const includeInactive = req.query.include_inactive === 'true';
     const result = await dbListSiswaIdentitas(filterKelas || undefined, !includeInactive);
@@ -2159,8 +2351,10 @@ export function createApiApp(): express.Express {
 
   app.patch('/api/admin/siswa/:id/identitas', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.user!;
-    if (user.role === 'panitia') {
-      res.status(403).json({error: 'Peran Panitia bersifat hanya-baca.'});
+    const pengaturan = await dbGetPengaturan();
+    const canEditIdentitas = hasPermission(user, pengaturan, 'rapor.edit_identitas');
+    if (!canEditIdentitas) {
+      res.status(403).json({error: 'Anda tidak memiliki izin mengubah identitas siswa.'});
       return;
     }
 
@@ -2170,7 +2364,9 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    if (user.role !== 'admin' && user.kelas_wali !== existing.kelas) {
+    const hasMonitoringAll =
+      user.role === 'admin' || hasPermission(user, pengaturan, 'monitoring.kelengkapan_all');
+    if (!hasMonitoringAll && user.kelas_wali !== existing.kelas) {
       res.status(403).json({error: 'Anda tidak memiliki akses mengubah identitas siswa kelas ini.'});
       return;
     }
@@ -2805,15 +3001,21 @@ export function createApiApp(): express.Express {
     res.json({created, updated, skipped, errors});
   });
 
-  // Admin: WAHA Preview (via Supabase Edge Function)
-  app.post('/api/admin/waha/preview', requireAuth, requireAdminRead, async (req: AuthedRequest, res) => {
+  // Admin / Delegated: WAHA Preview (via Supabase Edge Function)
+  app.post('/api/admin/waha/preview', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const pengaturanCheck = await dbGetPengaturan();
+    if (!isAdminOrPanitia(user) && !hasPermission(user, pengaturanCheck, 'wa.admin_broadcast')) {
+      res.status(403).json({error: 'Anda tidak memiliki izin mengakses Kirim WA Massal.'});
+      return;
+    }
     const tipe = String(req.body?.tipe || 'pengingat') as WahaTargetType;
     const manualMessage = String(req.body?.manual_message || '').trim();
     const broadcastFilter = String(req.body?.target_filter || 'semua_guru');
 
     const [pengaturan, profiles, kelasRows, mapelRows, siswaRows, nilaiRows, mappings] =
       await Promise.all([
-        dbGetPengaturan(),
+        Promise.resolve(pengaturanCheck),
         dbListProfiles(true),
         dbListKelas(true),
         dbListMapel(true),
@@ -2993,11 +3195,16 @@ export function createApiApp(): express.Express {
     });
   });
 
-  // Admin: Send WAHA messages via Supabase Edge Function
-  app.post('/api/admin/waha/send', requireAuth, requireAdmin, async (req: AuthedRequest, res) => {
+  // Admin / Delegated: Send WAHA messages via Supabase Edge Function
+  app.post('/api/admin/waha/send', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const pengaturan = await dbGetPengaturan();
+    if (!hasPermission(user, pengaturan, 'wa.admin_broadcast')) {
+      res.status(403).json({error: 'Anda tidak memiliki izin mengirim WhatsApp broadcast.'});
+      return;
+    }
     const tipe = String(req.body?.tipe || 'broadcast') as WahaTargetType;
     const recipients = Array.isArray(req.body?.recipients) ? req.body.recipients : [];
-    const pengaturan = await dbGetPengaturan();
     const fnName =
       typeof req.body?.waha_function_name === 'string' && req.body.waha_function_name.trim()
         ? req.body.waha_function_name.trim()
@@ -3061,32 +3268,44 @@ export function createApiApp(): express.Express {
     res.json({results});
   });
 
-  app.get('/api/admin/waha/logs', requireAuth, requireAdminRead, async (_req: AuthedRequest, res) => {
+  app.get('/api/admin/waha/logs', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const pengaturan = await dbGetPengaturan();
+    if (!isAdminOrPanitia(user) && !hasPermission(user, pengaturan, 'wa.admin_broadcast')) {
+      res.status(403).json({error: 'Anda tidak memiliki izin melihat log WhatsApp.'});
+      return;
+    }
     const logs = await dbListWaLogs();
     res.json({logs});
   });
 
   // ================== WALI KELAS & ADMIN: WHATSAPP REMINDER & IMAGE SHARE ==================
 
-  function canManageClassWa(user: SessionUser, kelas: string): boolean {
+  function canManageClassWa(
+    user: SessionUser,
+    pengaturan: Awaited<ReturnType<typeof dbGetPengaturan>>,
+    kelas: string,
+    permissionKey: 'wa.reminder_kelas' | 'wa.share_rekap_image'
+  ): boolean {
     if (!kelas) return false;
     if (user.role === 'admin') return true;
-    if (user.role === 'guru' && user.kelas_wali && user.kelas_wali === kelas) return true;
-    return false;
+    if (!hasPermission(user, pengaturan, permissionKey)) return false;
+    if (hasPermission(user, pengaturan, 'monitoring.kelengkapan_all')) return true;
+    return Boolean(user.kelas_wali && user.kelas_wali === kelas);
   }
 
   app.get('/api/wali/waha/reminder-preview', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.user!;
     const requestedKelas = String(req.query.kelas || user.kelas_wali || '').trim();
-    if (!canManageClassWa(user, requestedKelas)) {
+    const pengaturan = await dbGetPengaturan();
+    if (!canManageClassWa(user, pengaturan, requestedKelas, 'wa.reminder_kelas')) {
       res.status(403).json({
-        error: 'Hanya Wali Kelas yang bersangkutan atau Admin yang dapat mengirim pengingat WhatsApp kelas ini.',
+        error: 'Anda tidak memiliki izin mengirim pengingat WhatsApp kelas ini.',
       });
       return;
     }
 
-    const [pengaturan, profiles, mapelRows, siswaRows, mappings] = await Promise.all([
-      dbGetPengaturan(),
+    const [profiles, mapelRows, siswaRows, mappings] = await Promise.all([
       dbListProfiles(true),
       dbListMapel(true),
       dbListSiswa(requestedKelas, true),
@@ -3227,9 +3446,10 @@ export function createApiApp(): express.Express {
   app.post('/api/wali/waha/send-reminder', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.user!;
     const kelas = String(req.body?.kelas || '').trim();
-    if (!canManageClassWa(user, kelas)) {
+    const pengaturan = await dbGetPengaturan();
+    if (!canManageClassWa(user, pengaturan, kelas, 'wa.reminder_kelas')) {
       res.status(403).json({
-        error: 'Hanya Wali Kelas yang bersangkutan atau Admin yang dapat mengirim pengingat kelas ini.',
+        error: 'Anda tidak memiliki izin mengirim pengingat kelas ini.',
       });
       return;
     }
@@ -3244,7 +3464,6 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const pengaturan = await dbGetPengaturan();
     const fnName = pengaturan.waha_function_name || getDefaultWahaFunctionName();
     const supabase = getSupabaseAdmin();
 
@@ -3303,9 +3522,10 @@ export function createApiApp(): express.Express {
   app.post('/api/wali/waha/send-image', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.user!;
     const kelas = String(req.body?.kelas || '').trim();
-    if (!canManageClassWa(user, kelas)) {
+    const pengaturan = await dbGetPengaturan();
+    if (!canManageClassWa(user, pengaturan, kelas, 'wa.share_rekap_image')) {
       res.status(403).json({
-        error: 'Hanya Wali Kelas yang bersangkutan atau Admin yang dapat membagikan rekap kelas ini.',
+        error: 'Anda tidak memiliki izin membagikan gambar rekap kelas ini ke WhatsApp.',
       });
       return;
     }
@@ -3331,7 +3551,6 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    const pengaturan = await dbGetPengaturan();
     const fnName = pengaturan.waha_function_name || getDefaultWahaFunctionName();
     const supabase = getSupabaseAdmin();
 
@@ -4049,12 +4268,6 @@ export function createApiApp(): express.Express {
 
   app.get('/api/rapor/kelas-data', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.user!;
-    const isAdminRead = isAdminOrPanitia(user);
-    if (!isAdminRead && !user.kelas_wali) {
-      res.status(403).json({error: 'Hanya Wali Kelas, Admin, atau Panitia yang memiliki akses data rapor.'});
-      return;
-    }
-
     const [pengaturan, allKelas, pkBundle, activeMapels, mentorBundle, profiles] = await Promise.all([
       dbGetPengaturan(),
       dbListKelas(true),
@@ -4065,6 +4278,23 @@ export function createApiApp(): express.Express {
     ]);
     if (!pengaturan.menu_rapor_aktif && user.role !== 'admin') {
       res.status(403).json({error: 'Menu Rapor saat ini dinonaktifkan oleh Admin.'});
+      return;
+    }
+
+    const canIsiRapor = hasPermission(user, pengaturan, 'rapor.isi_non_mapel');
+    const canCetakRapor = hasPermission(user, pengaturan, 'rapor.cetak');
+    const canEditIdentitas = hasPermission(user, pengaturan, 'rapor.edit_identitas');
+    const hasMonitoringAll =
+      user.role === 'admin' || hasPermission(user, pengaturan, 'monitoring.kelengkapan_all');
+
+    if (!canIsiRapor && !canCetakRapor && !canEditIdentitas) {
+      res.status(403).json({error: 'Anda tidak memiliki izin mengakses menu Rapor.'});
+      return;
+    }
+
+    const isClassBroadAccess = hasMonitoringAll || user.role === 'panitia';
+    if (!isClassBroadAccess && !user.kelas_wali) {
+      res.status(403).json({error: 'Menu Rapor tersedia untuk Wali Kelas atau akun berizin lintas kelas.'});
       return;
     }
 
@@ -4080,16 +4310,16 @@ export function createApiApp(): express.Express {
       kanvasMentorsByKelas[pk.nama] = arr;
     }
 
-    const accessibleKelas = isAdminRead
+    const accessibleKelas = isClassBroadAccess
       ? allKelas
       : allKelas.filter((k) => k.nama === user.kelas_wali);
 
     const requestedKelas = typeof req.query.kelas === 'string' ? req.query.kelas.trim() : '';
-    const targetKelas = isAdminRead
+    const targetKelas = isClassBroadAccess
       ? requestedKelas || accessibleKelas[0]?.nama || ''
       : user.kelas_wali || '';
 
-    if (requestedKelas && !isAdminRead && requestedKelas !== user.kelas_wali) {
+    if (requestedKelas && !isClassBroadAccess && requestedKelas !== user.kelas_wali) {
       res.status(403).json({error: 'Anda hanya dapat mengakses data rapor kelas perwalian Anda.'});
       return;
     }
@@ -4175,12 +4405,6 @@ export function createApiApp(): express.Express {
 
   app.get('/api/rapor/cetak-data', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.user!;
-    const isAdminRead = isAdminOrPanitia(user);
-    if (!isAdminRead && !user.kelas_wali) {
-      res.status(403).json({error: 'Hanya Wali Kelas, Admin, atau Panitia yang memiliki akses cetak rapor.'});
-      return;
-    }
-
     const [pengaturan, allKelas, activeMapels, profiles] = await Promise.all([
       dbGetPengaturan(),
       dbListKelas(true),
@@ -4191,13 +4415,26 @@ export function createApiApp(): express.Express {
       res.status(403).json({error: 'Menu Rapor saat ini dinonaktifkan oleh Admin.'});
       return;
     }
+    if (!hasPermission(user, pengaturan, 'rapor.cetak')) {
+      res.status(403).json({error: 'Anda tidak memiliki izin mencetak rapor.'});
+      return;
+    }
+
+    const isClassBroadAccess =
+      user.role === 'admin' ||
+      user.role === 'panitia' ||
+      hasPermission(user, pengaturan, 'monitoring.kelengkapan_all');
+    if (!isClassBroadAccess && !user.kelas_wali) {
+      res.status(403).json({error: 'Hanya Wali Kelas, Panitia, atau Admin yang memiliki akses cetak rapor.'});
+      return;
+    }
 
     const requestedKelas = typeof req.query.kelas === 'string' ? req.query.kelas.trim() : '';
-    const targetKelas = isAdminRead
+    const targetKelas = isClassBroadAccess
       ? requestedKelas || allKelas[0]?.nama || ''
       : user.kelas_wali || '';
 
-    if (requestedKelas && !isAdminRead && requestedKelas !== user.kelas_wali) {
+    if (requestedKelas && !isClassBroadAccess && requestedKelas !== user.kelas_wali) {
       res.status(403).json({error: 'Anda hanya dapat mencetak rapor kelas perwalian Anda.'});
       return;
     }
@@ -4272,13 +4509,13 @@ export function createApiApp(): express.Express {
 
   app.put('/api/rapor/siswa/:siswaId', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.user!;
-    if (user.role === 'panitia') {
-      res.status(403).json({error: 'Peran Panitia bersifat hanya-baca.'});
-      return;
-    }
     const pengaturan = await dbGetPengaturan();
     if (!pengaturan.menu_rapor_aktif && user.role !== 'admin') {
       res.status(403).json({error: 'Menu Rapor saat ini dinonaktifkan oleh Admin.'});
+      return;
+    }
+    if (!hasPermission(user, pengaturan, 'rapor.isi_non_mapel')) {
+      res.status(403).json({error: 'Anda tidak memiliki izin mengisi atau mengubah data rapor non-mapel.'});
       return;
     }
 
@@ -4288,7 +4525,9 @@ export function createApiApp(): express.Express {
       return;
     }
 
-    if (user.role !== 'admin' && user.kelas_wali !== siswa.kelas) {
+    const hasMonitoringAll =
+      user.role === 'admin' || hasPermission(user, pengaturan, 'monitoring.kelengkapan_all');
+    if (!hasMonitoringAll && user.kelas_wali !== siswa.kelas) {
       res.status(403).json({error: 'Anda tidak memiliki akses mengubah rapor siswa kelas ini.'});
       return;
     }
@@ -4442,13 +4681,13 @@ export function createApiApp(): express.Express {
 
   app.post('/api/rapor/kelas/batch-catatan', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.user!;
-    if (user.role === 'panitia') {
-      res.status(403).json({error: 'Peran Panitia bersifat hanya-baca.'});
-      return;
-    }
     const pengaturan = await dbGetPengaturan();
     if (!pengaturan.menu_rapor_aktif && user.role !== 'admin') {
       res.status(403).json({error: 'Menu Rapor saat ini dinonaktifkan oleh Admin.'});
+      return;
+    }
+    if (!hasPermission(user, pengaturan, 'rapor.isi_non_mapel')) {
+      res.status(403).json({error: 'Anda tidak memiliki izin mengubah catatan & absensi rapor.'});
       return;
     }
 
@@ -4458,7 +4697,9 @@ export function createApiApp(): express.Express {
       res.status(400).json({error: 'Kelas dan daftar catatan siswa wajib diisi.'});
       return;
     }
-    if (user.role !== 'admin' && user.kelas_wali !== kelas) {
+    const hasMonitoringAll =
+      user.role === 'admin' || hasPermission(user, pengaturan, 'monitoring.kelengkapan_all');
+    if (!hasMonitoringAll && user.kelas_wali !== kelas) {
       res.status(403).json({error: 'Anda tidak memiliki akses menyimpan data kelas ini.'});
       return;
     }

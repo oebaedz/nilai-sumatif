@@ -1,5 +1,35 @@
 export type UserRole = 'admin' | 'guru' | 'panitia';
 
+export type AccessGroupKey = 'guru' | 'wali_kelas' | 'panitia';
+
+export type PermissionKey =
+  | 'nilai.edit_own'
+  | 'nilai.edit_asas'
+  | 'nilai.edit_wali_all'
+  | 'nilai.bypass_deadline'
+  | 'wa.reminder_kelas'
+  | 'wa.share_rekap_image'
+  | 'wa.admin_broadcast'
+  | 'rapor.isi_non_mapel'
+  | 'rapor.cetak'
+  | 'rapor.edit_identitas'
+  | 'monitoring.kelengkapan_all'
+  | 'admin.kelola_deadline';
+
+export type RoleAccessMatrix = Record<AccessGroupKey, Record<PermissionKey, boolean>>;
+export type AccountPermissionOverride = Partial<Record<PermissionKey, boolean>>;
+
+export interface MapelDeadlineStatus {
+  has_deadline: boolean;
+  is_expired: boolean;
+  is_urgent: boolean;
+  tanggal_ujian_label: string;
+  deadline_label: string;
+  short_badge: string;
+  detail_text: string;
+  tone: 'neutral' | 'emerald' | 'amber' | 'rose';
+}
+
 export interface SiswaItem {
   id: string;
   nama: string;
@@ -37,6 +67,8 @@ export interface MapelItem {
   id: string;
   nama: string;
   nama_rapor?: string;
+  tanggal_ujian?: string;
+  deadline_rt_rph?: string;
   urutan: number;
   kkm: number;
   hanya_sas: boolean;
@@ -53,6 +85,7 @@ export interface ProfilePublic {
   gagal_login: number;
   terkunci: boolean;
   aktif: boolean;
+  akses_override?: AccountPermissionOverride;
 }
 
 export interface LoginCandidate {
@@ -69,6 +102,7 @@ export interface SessionUser {
   role: UserRole;
   kelas_wali: string | null;
   nomor_wa: string;
+  akses_override?: AccountPermissionOverride;
 }
 
 export interface KonversiAturanRow {
@@ -114,6 +148,8 @@ export interface PengaturanData {
   konversi_migration_required?: boolean;
   waha_groups?: WahaGroupItem[];
   waha_groups_migration_required?: boolean;
+  akses_peran?: RoleAccessMatrix;
+  akses_migration_required?: boolean;
   updated_at?: string;
 }
 
@@ -125,6 +161,9 @@ export interface TeachingAssignmentCard {
   mapel_urutan: number;
   kkm: number;
   hanya_sas: boolean;
+  tanggal_ujian?: string;
+  deadline_rt_rph?: string;
+  deadline_status?: MapelDeadlineStatus;
   total_siswa: number;
   rt_rph_terisi: number;
   sas_terisi: number;
@@ -136,6 +175,7 @@ export interface TeachingAssignmentCard {
   guru_nama?: string;
   is_own_subject: boolean;
   can_edit: boolean;
+  edit_reason?: string;
   tp_count?: number;
   capaian_terisi?: number;
 }
@@ -294,6 +334,8 @@ export interface DashboardMapelProgress {
   mapel_id: string;
   mapel_nama: string;
   hanya_sas: boolean;
+  tanggal_ujian?: string;
+  deadline_rt_rph?: string;
   kkm: number;
   total_siswa: number;
   rt_rph_terisi: number;

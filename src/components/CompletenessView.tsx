@@ -2,6 +2,7 @@ import {CheckCircle2, Image as ImageIcon, MessageSquareText, XCircle} from 'luci
 import {useEffect, useMemo, useState} from 'react';
 import {apiFetchCached, getApiCache} from '../lib/api';
 import {getExamShortCode} from '../lib/examLabel';
+import {hasPermission} from '../lib/permissions';
 import type {CompletenessResponse, PengaturanData, SessionUser} from '../types';
 import {WaliWahaModal, type WaliWahaModalMode} from './WaliWahaModal';
 
@@ -108,13 +109,18 @@ export function CompletenessView({user, pengaturan, onOpenLegerKelas}: Props) {
     );
   }
 
-  const isWaliOnly = user.role === 'guru' && Boolean(user.kelas_wali);
   const effectivePengaturan = data.pengaturan || pengaturan;
+  const canSeeAllMonitoring = hasPermission(user, effectivePengaturan, 'monitoring.kelengkapan_all');
+  const isWaliOnly = !canSeeAllMonitoring && Boolean(user.kelas_wali);
   const showCpTp = user.role === 'admin' || (effectivePengaturan?.input_cp_tp_dibuka ?? true);
   const examCode = getExamShortCode(effectivePengaturan?.judul_sumatif);
-  const canSendClassWa =
+  const inScopeForWa =
     Boolean(selectedKelas) &&
-    (user.role === 'admin' || (user.role === 'guru' && user.kelas_wali === selectedKelas));
+    (canSeeAllMonitoring || user.kelas_wali === selectedKelas);
+  const canSendReminderWa =
+    inScopeForWa && hasPermission(user, effectivePengaturan, 'wa.reminder_kelas');
+  const canShareImageWa =
+    inScopeForWa && hasPermission(user, effectivePengaturan, 'wa.share_rekap_image');
 
   return (
     <div className="space-y-4 sm:space-y-5">
@@ -241,24 +247,28 @@ export function CompletenessView({user, pengaturan, onOpenLegerKelas}: Props) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {canSendClassWa && (
+            {(canSendReminderWa || canShareImageWa) && (
               <>
-                <button
-                  type="button"
-                  onClick={() => setWahaModalMode('reminder')}
-                  className="flex-1 sm:flex-none min-h-[36px] px-3 rounded-xl border border-teal-700 bg-teal-50 hover:bg-teal-100 text-teal-800 text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
-                >
-                  <MessageSquareText className="w-3.5 h-3.5 shrink-0" />
-                  <span>Ingatkan Guru (WA)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setWahaModalMode('image')}
-                  className="flex-1 sm:flex-none min-h-[36px] px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
-                >
-                  <ImageIcon className="w-3.5 h-3.5 shrink-0" />
-                  <span>Share Gambar WA</span>
-                </button>
+                {canSendReminderWa && (
+                  <button
+                    type="button"
+                    onClick={() => setWahaModalMode('reminder')}
+                    className="flex-1 sm:flex-none min-h-[36px] px-3 rounded-xl border border-teal-700 bg-teal-50 hover:bg-teal-100 text-teal-800 text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <MessageSquareText className="w-3.5 h-3.5 shrink-0" />
+                    <span>Ingatkan Guru (WA)</span>
+                  </button>
+                )}
+                {canShareImageWa && (
+                  <button
+                    type="button"
+                    onClick={() => setWahaModalMode('image')}
+                    className="flex-1 sm:flex-none min-h-[36px] px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span>Share Gambar WA</span>
+                  </button>
+                )}
               </>
             )}
             <button
@@ -329,10 +339,10 @@ export function CompletenessView({user, pengaturan, onOpenLegerKelas}: Props) {
         </div>
       </div>
 
-      {canSendClassWa && (
+      {(canSendReminderWa || canShareImageWa) && (
         <WaliWahaModal
           open={wahaModalMode !== null}
-          initialMode={wahaModalMode || 'reminder'}
+          initialMode={wahaModalMode || (canSendReminderWa ? 'reminder' : 'image')}
           initialImageTemplate="kelengkapan"
           kelas={selectedKelas}
           user={user}

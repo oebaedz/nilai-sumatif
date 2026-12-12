@@ -1,6 +1,7 @@
-import {AlertCircle, ArrowLeft, Check, Loader2, Lock, Search} from 'lucide-react';
+import {AlertCircle, ArrowLeft, CalendarClock, Check, Loader2, Lock, Search} from 'lucide-react';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {apiFetch, apiFetchCached, getApiCache, setApiCache} from '../lib/api';
+import {getMapelDeadlineStatus} from '../lib/deadline';
 import {getExamShortCode} from '../lib/examLabel';
 import type {GradeRow, MapelItem, PengaturanData} from '../types';
 import {CapaianKompetensiPanel} from './CapaianKompetensiPanel';
@@ -36,6 +37,7 @@ export function GradeInputView({kelas, mapelId, isAdmin = false, onBack, onUnsav
   const [mapel, setMapel] = useState<MapelItem | null>(null);
   const [pengaturan, setPengaturan] = useState<PengaturanData | null>(null);
   const [canEditRtRph, setCanEditRtRph] = useState(false);
+  const [rtRphEditReason, setRtRphEditReason] = useState('');
   const [canEditSas, setCanEditSas] = useState(false);
   const [rows, setRows] = useState<GradeRow[]>([]);
   const [drafts, setDrafts] = useState<Record<string, {sas: string; rt: string; rph: string}>>({});
@@ -92,6 +94,7 @@ export function GradeInputView({kelas, mapelId, isAdmin = false, onBack, onUnsav
         mapel: MapelItem;
         pengaturan: PengaturanData;
         can_edit_rt_rph: boolean;
+        rt_rph_edit_reason?: string;
         can_edit_sas: boolean;
         rows: GradeRow[];
       },
@@ -100,6 +103,7 @@ export function GradeInputView({kelas, mapelId, isAdmin = false, onBack, onUnsav
       setMapel(res.mapel);
       setPengaturan(res.pengaturan);
       setCanEditRtRph(res.can_edit_rt_rph);
+      setRtRphEditReason(res.rt_rph_edit_reason || '');
       setCanEditSas(res.can_edit_sas);
       const prevRowsById = new Map(rowsRef.current.map((r) => [r.siswa_id, r]));
       rowsRef.current = res.rows;
@@ -132,6 +136,7 @@ export function GradeInputView({kelas, mapelId, isAdmin = false, onBack, onUnsav
       mapel: MapelItem;
       pengaturan: PengaturanData;
       can_edit_rt_rph: boolean;
+      rt_rph_edit_reason?: string;
       can_edit_sas: boolean;
       rows: GradeRow[];
     };
@@ -244,6 +249,7 @@ export function GradeInputView({kelas, mapelId, isAdmin = false, onBack, onUnsav
               mapel,
               pengaturan,
               can_edit_rt_rph: canEditRtRph,
+              rt_rph_edit_reason: rtRphEditReason,
               can_edit_sas: canEditSas,
               rows: next,
             });
@@ -431,6 +437,24 @@ export function GradeInputView({kelas, mapelId, isAdmin = false, onBack, onUnsav
   }, [onUnsavedChange]);
 
   const examCode = getExamShortCode(pengaturan?.judul_sumatif);
+  const deadlineStatus = useMemo(
+    () =>
+      getMapelDeadlineStatus({
+        tanggal_ujian: mapel?.tanggal_ujian,
+        deadline_rt_rph: mapel?.deadline_rt_rph,
+        hanya_sas: Boolean(mapel?.hanya_sas),
+      }),
+    [mapel?.tanggal_ujian, mapel?.deadline_rt_rph, mapel?.hanya_sas]
+  );
+  const deadlineBadgeClass =
+    deadlineStatus.tone === 'rose'
+      ? 'border-rose-200 bg-rose-50 text-rose-700'
+      : deadlineStatus.tone === 'amber'
+        ? 'border-amber-200 bg-amber-50 text-amber-800'
+        : deadlineStatus.tone === 'emerald'
+          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+          : 'border-slate-200 bg-slate-50 text-slate-600';
+  const hasScheduleBadge = Boolean(deadlineStatus.short_badge || deadlineStatus.detail_text);
 
   return (
     <div className="space-y-3.5 sm:space-y-4">
@@ -453,13 +477,22 @@ export function GradeInputView({kelas, mapelId, isAdmin = false, onBack, onUnsav
                 )}
               </button>
               <div className="min-w-0">
-                <div className="text-[11px] sm:text-xs text-slate-500">
+                <div className="text-[11px] sm:text-xs text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-1">
                   <span>Kelas {kelas}</span>
                   {mapel && (
                     <>
-                      <span className="mx-1.5" aria-hidden="true">·</span>
+                      <span aria-hidden="true">·</span>
                       <span>KKM {mapel.kkm}</span>
                     </>
+                  )}
+                  {hasScheduleBadge && (
+                    <span
+                      title={deadlineStatus.detail_text}
+                      className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold leading-none ${deadlineBadgeClass}`}
+                    >
+                      <CalendarClock className="w-3 h-3 shrink-0" />
+                      <span>{deadlineStatus.detail_text || deadlineStatus.short_badge}</span>
+                    </span>
                   )}
                 </div>
                 <h1 className="font-display text-base sm:text-xl font-bold text-slate-900 leading-snug break-words">
@@ -586,15 +619,17 @@ export function GradeInputView({kelas, mapelId, isAdmin = false, onBack, onUnsav
             </div>
           )}
 
-          {activeTab === 'nilai' && !canEditRtRph && !canEditSas && (
+          {activeTab === 'nilai' && !canEditRtRph && (
             <div className="inline-flex items-center gap-1.5 text-amber-800 font-medium">
               <Lock className="w-3.5 h-3.5 shrink-0" />
               <span>
                 {mapel?.hanya_sas
-                  ? `Mapel ini hanya memakai nilai ${examCode} (diimpor Admin).`
-                  : pengaturan && !pengaturan.input_dibuka
-                    ? 'Input nilai sudah ditutup — hanya baca.'
-                    : 'Mode baca saja.'}
+                  ? `Mapel ini hanya memakai nilai ${examCode}${canEditSas ? ' (dapat diedit)' : ' (diimpor Admin)'}.`
+                  : rtRphEditReason
+                    ? `${rtRphEditReason}${canEditSas ? ` · Nilai ${examCode} masih dapat diedit.` : ''}`
+                    : pengaturan && !pengaturan.input_dibuka
+                      ? 'Input nilai sudah ditutup — hanya baca.'
+                      : 'Mode baca saja.'}
               </span>
             </div>
           )}

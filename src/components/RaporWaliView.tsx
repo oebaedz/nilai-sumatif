@@ -20,7 +20,9 @@ import {
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {apiFetch, apiFetchCached, getApiCache} from '../lib/api';
 import {formatTanggalIndo} from '../lib/dateFormat';
+import {hasPermission} from '../lib/permissions';
 import type {
+  PengaturanData,
   RaporCatatanItem,
   RaporCetakDataResponse,
   RaporEkskulItem,
@@ -36,6 +38,7 @@ import {useToast} from './ToastProvider';
 
 interface Props {
   user: SessionUser;
+  pengaturan?: PengaturanData;
   initialKelas?: string;
   initialPageMode?: 'isian' | 'cetak';
   onPageModeChange?: (mode: 'isian' | 'cetak') => void;
@@ -212,13 +215,13 @@ function buildBatchMap(
 
 export function RaporWaliView({
   user,
+  pengaturan: pengaturanProp,
   initialKelas,
   initialPageMode = 'isian',
   onPageModeChange,
   onUnsavedChange,
 }: Props) {
   const toast = useToast();
-  const readOnly = user.role === 'panitia';
   const defaultKelas = initialKelas || user.kelas_wali || '';
 
   const buildUrl = (kelas: string) =>
@@ -258,9 +261,20 @@ export function RaporWaliView({
     onConfirm: () => void;
   } | null>(null);
 
+  const effectivePengaturan = data?.pengaturan || pengaturanProp;
+  const hasMonitoringAll =
+    user.role === 'admin' || hasPermission(user, effectivePengaturan, 'monitoring.kelengkapan_all');
+  const activeKelasName = data?.kelas || selectedKelas || user.kelas_wali || '';
+  const canIsiRapor =
+    hasPermission(user, effectivePengaturan, 'rapor.isi_non_mapel') &&
+    (hasMonitoringAll || (Boolean(user.kelas_wali) && user.kelas_wali === activeKelasName));
+  const canCetakRapor = hasPermission(user, effectivePengaturan, 'rapor.cetak');
+  const readOnly = !canIsiRapor;
+
   useEffect(() => {
-    setPageMode(initialPageMode);
-  }, [initialPageMode]);
+    const nextMode = !canCetakRapor && initialPageMode === 'cetak' ? 'isian' : initialPageMode;
+    setPageMode(nextMode);
+  }, [initialPageMode, canCetakRapor]);
 
   useEffect(() => {
     setPrintPreviewStudentIds(null);
@@ -290,10 +304,10 @@ export function RaporWaliView({
   }, []);
 
   useEffect(() => {
-    if (pageMode === 'cetak' && data?.kelas) {
+    if (pageMode === 'cetak' && canCetakRapor && data?.kelas) {
       void loadCetakData(data.kelas, true);
     }
-  }, [pageMode, data?.kelas, loadCetakData]);
+  }, [pageMode, canCetakRapor, data?.kelas, loadCetakData]);
 
   const savedCatatanById = useMemo(
     () => new Map((data?.catatan || []).map((c) => [c.siswa_id, c])),
@@ -978,32 +992,34 @@ export function RaporWaliView({
               </select>
             )}
 
-            <div className="w-full sm:w-auto grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
-              {(
-                [
-                  {id: 'isian', label: 'Isian Rapor', icon: FileText},
-                  {id: 'cetak', label: 'Cetak Rapor', icon: Printer},
-                ] as const
-              ).map((mode) => {
-                const Icon = mode.icon;
-                const active = pageMode === mode.id;
-                return (
-                  <button
-                    key={mode.id}
-                    type="button"
-                    onClick={() => handleSwitchPageMode(mode.id)}
-                    className={`min-h-[38px] sm:min-h-[36px] px-3 sm:px-4 rounded-lg text-xs sm:text-sm font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                      active
-                        ? 'bg-white text-teal-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-teal-700' : 'text-slate-500'}`} />
-                    <span>{mode.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            {canCetakRapor && (
+              <div className="w-full sm:w-auto grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
+                {(
+                  [
+                    {id: 'isian', label: 'Isian Rapor', icon: FileText},
+                    {id: 'cetak', label: 'Cetak Rapor', icon: Printer},
+                  ] as const
+                ).map((mode) => {
+                  const Icon = mode.icon;
+                  const active = pageMode === mode.id;
+                  return (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => handleSwitchPageMode(mode.id)}
+                      className={`min-h-[38px] sm:min-h-[36px] px-3 sm:px-4 rounded-lg text-xs sm:text-sm font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                        active
+                          ? 'bg-white text-teal-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-teal-700' : 'text-slate-500'}`} />
+                      <span>{mode.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
 
@@ -1052,7 +1068,7 @@ export function RaporWaliView({
 
         {readOnly && (
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
-            Anda masuk sebagai <span className="font-semibold text-slate-800">Panitia (Hanya-Baca)</span>. Data rapor dapat dilihat tetapi tidak dapat diubah.
+            Mode <span className="font-semibold text-slate-800">Hanya-Baca</span>. Anda dapat memantau{canCetakRapor ? ' atau mencetak' : ''} data rapor ini, namun izin ubah isian non-mapel belum diaktifkan untuk akun Anda.
           </div>
         )}
       </div>
@@ -1067,7 +1083,7 @@ export function RaporWaliView({
             Tambahkan atau impor data siswa melalui menu Admin &rarr; Master Akademik &rarr; Data Siswa terlebih dahulu.
           </p>
         </div>
-      ) : pageMode === 'cetak' ? (
+      ) : pageMode === 'cetak' && canCetakRapor ? (
         /* PAGE MODE: CETAK RAPOR (KESIAPAN & CETAK A4 PER SISWA / PER KELAS) */
         previewStudents && cetakData ? (
           <div className="space-y-4 print:space-y-0">

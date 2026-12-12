@@ -19,6 +19,8 @@ create table if not exists public.smf_mapel (
   id uuid primary key default gen_random_uuid(),
   nama text not null unique,
   nama_rapor text not null default '',
+  tanggal_ujian text not null default '',
+  deadline_rt_rph text not null default '',
   urutan integer not null default 0,
   kkm integer not null default 75 check (kkm >= 0 and kkm <= 100),
   hanya_sas boolean not null default false,
@@ -27,6 +29,8 @@ create table if not exists public.smf_mapel (
 );
 
 alter table public.smf_mapel add column if not exists nama_rapor text not null default '';
+alter table public.smf_mapel add column if not exists tanggal_ujian text not null default '';
+alter table public.smf_mapel add column if not exists deadline_rt_rph text not null default '';
 
 -- 3. Tabel Profiles (Admin, Guru & Panitia)
 create table if not exists public.smf_profiles (
@@ -40,10 +44,12 @@ create table if not exists public.smf_profiles (
   gagal_login integer not null default 0,
   terkunci boolean not null default false,
   aktif boolean not null default true,
+  akses_override jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
 );
 
 alter table public.smf_profiles add column if not exists nip text not null default '';
+alter table public.smf_profiles add column if not exists akses_override jsonb not null default '{}'::jsonb;
 
 -- 4. Tabel Siswa (Dinamis + Arsip + Identitas Rapor Hal. 1)
 create table if not exists public.smf_siswa (
@@ -133,6 +139,7 @@ create table if not exists public.smf_pengaturan (
   nip_kepsek text not null default '',
   konversi_program jsonb not null default '{"aktif":true,"sumber_mapel_nama":"P2AT","aturan":[{"min":90,"predikat":"Sangat Baik"},{"min":75,"predikat":"Baik"},{"min":0,"predikat":"Cukup"}]}'::jsonb,
   waha_groups jsonb not null default '[]'::jsonb,
+  akses_peran jsonb not null default '{}'::jsonb,
   updated_at timestamptz not null default now()
 );
 
@@ -150,6 +157,7 @@ alter table public.smf_pengaturan add column if not exists nama_kepsek text not 
 alter table public.smf_pengaturan add column if not exists nip_kepsek text not null default '';
 alter table public.smf_pengaturan add column if not exists konversi_program jsonb not null default '{"aktif":true,"sumber_mapel_nama":"P2AT","aturan":[{"min":90,"predikat":"Sangat Baik"},{"min":75,"predikat":"Baik"},{"min":0,"predikat":"Cukup"}]}'::jsonb;
 alter table public.smf_pengaturan add column if not exists waha_groups jsonb not null default '[]'::jsonb;
+alter table public.smf_pengaturan add column if not exists akses_peran jsonb not null default '{}'::jsonb;
 
 insert into public.smf_pengaturan (
   id,

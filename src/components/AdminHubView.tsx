@@ -5,7 +5,9 @@ import {
   Award,
   BookOpenCheck,
   Building2,
+  CalendarClock,
   Check,
+  Clock,
   EyeOff,
   FileText,
   GripVertical,
@@ -18,6 +20,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -28,13 +31,34 @@ import {
 import {useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent} from 'react';
 import {apiFetch, apiFetchCached, getApiCache} from '../lib/api';
 import {formatTanggalIndo, toDateInputValue} from '../lib/dateFormat';
+import {
+  getMapelDeadlineStatus,
+  normalizeDateInput,
+  normalizeDeadlineInput,
+  suggestDeadlineFromExamDate,
+} from '../lib/deadline';
 import {getExamShortCode} from '../lib/examLabel';
+import {
+  ACCESS_GROUPS,
+  DEFAULT_ROLE_ACCESS,
+  PERMISSION_GROUPS,
+  countActiveOverrides,
+  hasPermission,
+  normalizeAccountOverride,
+  normalizeRoleAccessMatrix,
+  resolveAccessGroup,
+} from '../lib/permissions';
 import type {
+  AccessGroupKey,
+  AccountPermissionOverride,
   GuruMapelMapping,
   KelasItem,
   MapelItem,
   PengaturanData,
+  PermissionKey,
   ProfilePublic,
+  RoleAccessMatrix,
+  SessionUser,
   SiswaIdentitas,
   UserRole,
 } from '../types';
@@ -44,13 +68,22 @@ import {AdminWahaPanel} from './AdminWahaPanel';
 import {useToast} from './ToastProvider';
 
 interface Props {
+  user?: SessionUser;
   pengaturan: PengaturanData;
   currentUserId?: string;
   readOnly?: boolean;
   onPengaturanChanged: (next: PengaturanData) => void;
 }
 
-type AdminSubTab = 'siswa' | 'kelas_mapel' | 'program' | 'akun' | 'pemetaan' | 'waha' | 'profil';
+type AdminSubTab =
+  | 'siswa'
+  | 'kelas_mapel'
+  | 'program'
+  | 'akun'
+  | 'pemetaan'
+  | 'waha'
+  | 'akses'
+  | 'profil';
 type AdminGroupTab = 'akademik' | 'program' | 'guru' | 'pengaturan';
 
 function getAdminGroupForTab(subTab: AdminSubTab): AdminGroupTab {
@@ -85,15 +118,26 @@ async function resizeImageToPngDataUrl(file: File, maxDim = 192): Promise<string
 }
 
 export function AdminHubView({
+  user,
   pengaturan,
   currentUserId,
   readOnly = false,
   onPengaturanChanged,
 }: Props) {
   const toast = useToast();
-  const [tab, setTab] = useState<AdminSubTab>('siswa');
+  const isFullAdmin = !readOnly;
+  const isBroadViewer = isFullAdmin || user?.role === 'panitia';
+  const canEditIdentitas = isFullAdmin || hasPermission(user, pengaturan, 'rapor.edit_identitas');
+  const canManageDeadlines = isFullAdmin || hasPermission(user, pengaturan, 'admin.kelola_deadline');
+  const canBroadcastWa = isFullAdmin || hasPermission(user, pengaturan, 'wa.admin_broadcast');
+
+  const [tab, setTab] = useState<AdminSubTab>(() =>
+    !isBroadViewer ? (canManageDeadlines ? 'kelas_mapel' : 'waha') : 'siswa'
+  );
   const [siswaMode, setSiswaMode] = useState<'manual' | 'impor_nilai' | 'impor_identitas'>('manual');
-  const [kelasMapelMode, setKelasMapelMode] = useState<'manual' | 'impor'>('manual');
+  const [kelasMapelMode, setKelasMapelMode] = useState<'manual' | 'jadwal' | 'impor'>(() =>
+    !isBroadViewer && canManageDeadlines ? 'jadwal' : 'manual'
+  );
   const [akunMode, setAkunMode] = useState<'manual' | 'impor'>('manual');
   const [pemetaanMode, setPemetaanMode] = useState<'manual' | 'impor'>('manual');
   const [kelasList, setKelasList] = useState<KelasItem[]>(
@@ -115,7 +159,26 @@ export function AdminHubView({
   );
   const [identitasMigrationRequired, setIdentitasMigrationRequired] = useState(false);
   const [mapelMigrationRequired, setMapelMigrationRequired] = useState(false);
+  const [deadlineMigrationRequired, setDeadlineMigrationRequired] = useState(false);
   const [profileMigrationRequired, setProfileMigrationRequired] = useState(false);
+  const [overrideMigrationRequired, setOverrideMigrationRequired] = useState(false);
+
+  // Per-mapel schedule & RT/RPH deadline drafts
+  const [deadlineDrafts, setDeadlineDrafts] = useState<
+    Record<string, {tanggal_ujian: string; deadline_rt_rph: string}>
+  >({});
+  const [savingDeadlines, setSavingDeadlines] = useState(false);
+
+  // Role & Access Matrix state
+  const [roleAccessDraft, setRoleAccessDraft] = useState<RoleAccessMatrix>(() =>
+    normalizeRoleAccessMatrix(pengaturan.akses_peran)
+  );
+  const [savingRoleAccess, setSavingRoleAccess] = useState(false);
+
+  // Per-Account Permission Override modal state
+  const [overrideModalProfile, setOverrideModalProfile] = useState<ProfilePublic | null>(null);
+  const [overrideDraft, setOverrideDraft] = useState<AccountPermissionOverride>({});
+  const [savingOverride, setSavingOverride] = useState(false);
 
   // School, App Branding & Rapor A4 Settings state
   const [namaApp, setNamaApp] = useState(pengaturan.nama_app || 'Nilai Sumatif');
@@ -240,33 +303,100 @@ export function AdminHubView({
     setTanggalRapor(pengaturan.tanggal_rapor || '26 Desember 2026');
     setNamaKepsek(pengaturan.nama_kepsek || 'SUCI MULYANA, S.Pd., M.M.');
     setNipKepsek(pengaturan.nip_kepsek || '');
+    setRoleAccessDraft(normalizeRoleAccessMatrix(pengaturan.akses_peran));
   }, [pengaturan]);
+
+  useEffect(() => {
+    if (!isBroadViewer) {
+      if (tab === 'kelas_mapel' && !canManageDeadlines) {
+        setTab(canBroadcastWa ? 'waha' : 'siswa');
+      } else if (tab === 'waha' && !canBroadcastWa) {
+        setTab(canManageDeadlines ? 'kelas_mapel' : 'siswa');
+      } else if (tab !== 'kelas_mapel' && tab !== 'waha') {
+        setTab(canManageDeadlines ? 'kelas_mapel' : canBroadcastWa ? 'waha' : 'siswa');
+      }
+      if (!isBroadViewer && canManageDeadlines && kelasMapelMode !== 'jadwal') {
+        setKelasMapelMode('jadwal');
+      }
+    }
+  }, [isBroadViewer, canManageDeadlines, canBroadcastWa, tab, kelasMapelMode]);
+
+  const syncDeadlineDraftsFromMapel = useCallback((items: MapelItem[]) => {
+    const next: Record<string, {tanggal_ujian: string; deadline_rt_rph: string}> = {};
+    for (const m of items) {
+      next[m.id] = {
+        tanggal_ujian: normalizeDateInput(m.tanggal_ujian),
+        deadline_rt_rph: normalizeDeadlineInput(m.deadline_rt_rph),
+      };
+    }
+    setDeadlineDrafts(next);
+  }, []);
+
+  useEffect(() => {
+    if (mapelList.length > 0 && Object.keys(deadlineDrafts).length === 0) {
+      syncDeadlineDraftsFromMapel(mapelList);
+    }
+  }, [mapelList, deadlineDrafts, syncDeadlineDraftsFromMapel]);
 
   const loadAll = useCallback(
     async (force = true) => {
       try {
+        if (!isBroadViewer) {
+          const [kRes, mRes] = await Promise.all([
+            apiFetchCached<{kelas: KelasItem[]}>('/api/admin/kelas', {
+              force,
+              onRevalidated: (fresh) => setKelasList(fresh.kelas),
+            }),
+            apiFetchCached<{
+              mapel: MapelItem[];
+              migration_required?: boolean;
+              deadline_migration_required?: boolean;
+            }>('/api/admin/mapel', {
+              force,
+              onRevalidated: (fresh) => {
+                setMapelList(fresh.mapel);
+                setMapelMigrationRequired(Boolean(fresh.migration_required));
+                setDeadlineMigrationRequired(Boolean(fresh.deadline_migration_required));
+              },
+            }),
+          ]);
+          setKelasList(kRes.kelas);
+          setMapelList(mRes.mapel);
+          setMapelMigrationRequired(Boolean(mRes.migration_required));
+          setDeadlineMigrationRequired(Boolean(mRes.deadline_migration_required));
+          syncDeadlineDraftsFromMapel(mRes.mapel);
+          return;
+        }
+
         const [kRes, mRes, pRes, mapRes, sRes] = await Promise.all([
           apiFetchCached<{kelas: KelasItem[]}>('/api/admin/kelas', {
             force,
             onRevalidated: (fresh) => setKelasList(fresh.kelas),
           }),
-          apiFetchCached<{mapel: MapelItem[]; migration_required?: boolean}>('/api/admin/mapel', {
+          apiFetchCached<{
+            mapel: MapelItem[];
+            migration_required?: boolean;
+            deadline_migration_required?: boolean;
+          }>('/api/admin/mapel', {
             force,
             onRevalidated: (fresh) => {
               setMapelList(fresh.mapel);
               setMapelMigrationRequired(Boolean(fresh.migration_required));
+              setDeadlineMigrationRequired(Boolean(fresh.deadline_migration_required));
             },
           }),
-          apiFetchCached<{profiles: ProfilePublic[]; migration_required?: boolean}>(
-            '/api/admin/profiles',
-            {
-              force,
-              onRevalidated: (fresh) => {
-                setProfiles(fresh.profiles);
-                setProfileMigrationRequired(Boolean(fresh.migration_required));
-              },
-            }
-          ),
+          apiFetchCached<{
+            profiles: ProfilePublic[];
+            migration_required?: boolean;
+            override_migration_required?: boolean;
+          }>('/api/admin/profiles', {
+            force,
+            onRevalidated: (fresh) => {
+              setProfiles(fresh.profiles);
+              setProfileMigrationRequired(Boolean(fresh.migration_required));
+              setOverrideMigrationRequired(Boolean(fresh.override_migration_required));
+            },
+          }),
           apiFetchCached<{mappings: GuruMapelMapping[]}>('/api/admin/mappings', {
             force,
             onRevalidated: (fresh) => setMappings(fresh.mappings),
@@ -285,8 +415,11 @@ export function AdminHubView({
         setKelasList(kRes.kelas);
         setMapelList(mRes.mapel);
         setMapelMigrationRequired(Boolean(mRes.migration_required));
+        setDeadlineMigrationRequired(Boolean(mRes.deadline_migration_required));
+        syncDeadlineDraftsFromMapel(mRes.mapel);
         setProfiles(pRes.profiles);
         setProfileMigrationRequired(Boolean(pRes.migration_required));
+        setOverrideMigrationRequired(Boolean(pRes.override_migration_required));
         setMappings(mapRes.mappings);
         setSiswaList(sRes.siswa);
         setIdentitasMigrationRequired(Boolean(sRes.migration_required));
@@ -310,7 +443,7 @@ export function AdminHubView({
         toast.error(err instanceof Error ? err.message : 'Gagal memuat data admin.');
       }
     },
-    [toast]
+    [toast, isBroadViewer, syncDeadlineDraftsFromMapel]
   );
 
   useEffect(() => {
@@ -521,7 +654,7 @@ export function AdminHubView({
 
   const handleSaveIdentitasSiswa = async (e: FormEvent) => {
     e.preventDefault();
-    if (readOnly || !identitasModalSiswa) return;
+    if (!canEditIdentitas || !identitasModalSiswa) return;
     setSavingIdentitas(true);
     try {
       await apiFetch(`/api/admin/siswa/${identitasModalSiswa.id}/identitas`, {
@@ -1018,6 +1151,170 @@ export function AdminHubView({
     }
   };
 
+  // Deadline Scheduler & Role Access handlers
+  const handleSaveAllDeadlines = async () => {
+    if (!canManageDeadlines) return;
+    setSavingDeadlines(true);
+    try {
+      const items = activeMapelList.map((m) => {
+        const draft = deadlineDrafts[m.id] || {
+          tanggal_ujian: normalizeDateInput(m.tanggal_ujian),
+          deadline_rt_rph: normalizeDeadlineInput(m.deadline_rt_rph),
+        };
+        return {
+          mapel_id: m.id,
+          tanggal_ujian: normalizeDateInput(draft.tanggal_ujian) || null,
+          deadline_rt_rph: m.hanya_sas
+            ? null
+            : normalizeDeadlineInput(draft.deadline_rt_rph) || null,
+        };
+      });
+      const res = await apiFetch<{mapel: MapelItem[]}>('/api/admin/mapel-deadlines', {
+        method: 'PUT',
+        body: JSON.stringify({items}),
+      });
+      setMapelList(res.mapel);
+      syncDeadlineDraftsFromMapel(res.mapel);
+      toast.success('Jadwal ujian & batas waktu RT/RPH seluruh mapel berhasil disimpan.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Gagal menyimpan jadwal & deadline mapel.');
+    } finally {
+      setSavingDeadlines(false);
+    }
+  };
+
+  const handleApplyExamOffsetAll = (offsetDays: -1 | 0 | 1) => {
+    if (!canManageDeadlines) return;
+    let appliedCount = 0;
+    setDeadlineDrafts((prev) => {
+      const next = {...prev};
+      for (const m of activeMapelList) {
+        if (m.hanya_sas) continue;
+        const cur = next[m.id] || {
+          tanggal_ujian: normalizeDateInput(m.tanggal_ujian),
+          deadline_rt_rph: normalizeDeadlineInput(m.deadline_rt_rph),
+        };
+        const examDate = normalizeDateInput(cur.tanggal_ujian);
+        if (!examDate) continue;
+        const suggested = suggestDeadlineFromExamDate(examDate, offsetDays);
+        if (suggested) {
+          next[m.id] = {...cur, deadline_rt_rph: suggested};
+          appliedCount++;
+        }
+      }
+      return next;
+    });
+    if (appliedCount > 0) {
+      const label = offsetDays === -1 ? 'H-1' : offsetDays === 0 ? 'Hari H' : 'H+1';
+      toast.info(
+        `Preset deadline ${label} (23:59 WIB) diterapkan ke ${appliedCount} mapel. Klik Simpan Semua Jadwal untuk menyimpan.`
+      );
+    } else {
+      toast.info('Isi Tanggal Ujian pada mapel terlebih dahulu sebelum menerapkan preset massal.');
+    }
+  };
+
+  const hasDeadlineChanges = useMemo(() => {
+    return activeMapelList.some((m) => {
+      const draft = deadlineDrafts[m.id];
+      if (!draft) return false;
+      const curTgl = normalizeDateInput(m.tanggal_ujian);
+      const curDl = m.hanya_sas ? '' : normalizeDeadlineInput(m.deadline_rt_rph);
+      const draftTgl = normalizeDateInput(draft.tanggal_ujian);
+      const draftDl = m.hanya_sas ? '' : normalizeDeadlineInput(draft.deadline_rt_rph);
+      return curTgl !== draftTgl || curDl !== draftDl;
+    });
+  }, [activeMapelList, deadlineDrafts]);
+
+  const savedRoleAccess = useMemo(
+    () => normalizeRoleAccessMatrix(pengaturan.akses_peran),
+    [pengaturan.akses_peran]
+  );
+
+  const hasRoleAccessChanges = useMemo(() => {
+    for (const g of ACCESS_GROUPS) {
+      for (const pGroup of PERMISSION_GROUPS) {
+        for (const item of pGroup.items) {
+          if (Boolean(roleAccessDraft[g.key]?.[item.key]) !== Boolean(savedRoleAccess[g.key]?.[item.key])) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }, [roleAccessDraft, savedRoleAccess]);
+
+  const handleToggleRolePerm = (groupKey: AccessGroupKey, permKey: PermissionKey) => {
+    if (readOnly) return;
+    setRoleAccessDraft((prev) => ({
+      ...prev,
+      [groupKey]: {
+        ...prev[groupKey],
+        [permKey]: !prev[groupKey]?.[permKey],
+      },
+    }));
+  };
+
+  const handleResetRoleAccessDefault = () => {
+    if (readOnly) return;
+    setRoleAccessDraft(normalizeRoleAccessMatrix(DEFAULT_ROLE_ACCESS));
+    toast.info('Matriks dikembalikan ke pengaturan bawaan. Klik Simpan untuk menerapkan.');
+  };
+
+  const handleSaveRoleAccess = async () => {
+    if (readOnly || savingRoleAccess) return;
+    setSavingRoleAccess(true);
+    try {
+      const res = await apiFetch<{pengaturan: PengaturanData}>('/api/admin/pengaturan', {
+        method: 'PATCH',
+        body: JSON.stringify({akses_peran: roleAccessDraft}),
+      });
+      onPengaturanChanged(res.pengaturan);
+      setRoleAccessDraft(normalizeRoleAccessMatrix(res.pengaturan.akses_peran));
+      toast.success('Matriks Peran & Akses berhasil disimpan.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Gagal menyimpan matriks peran & akses.');
+    } finally {
+      setSavingRoleAccess(false);
+    }
+  };
+
+  const openOverrideModal = (p: ProfilePublic) => {
+    setOverrideModalProfile(p);
+    setOverrideDraft(normalizeAccountOverride(p.akses_override));
+  };
+
+  const handleSetOverrideState = (permKey: PermissionKey, state: 'inherit' | 'allow' | 'deny') => {
+    setOverrideDraft((prev) => {
+      const next = {...prev};
+      if (state === 'inherit') {
+        delete next[permKey];
+      } else {
+        next[permKey] = state === 'allow';
+      }
+      return next;
+    });
+  };
+
+  const handleSaveAccountOverride = async (e: FormEvent) => {
+    e.preventDefault();
+    if (readOnly || !overrideModalProfile || savingOverride) return;
+    setSavingOverride(true);
+    try {
+      await apiFetch(`/api/admin/profiles/${overrideModalProfile.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({akses_override: overrideDraft}),
+      });
+      setOverrideModalProfile(null);
+      await loadAll();
+      toast.success(`Override akses akun ${overrideModalProfile.nama} berhasil disimpan.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Gagal menyimpan override akses akun.');
+    } finally {
+      setSavingOverride(false);
+    }
+  };
+
   const roleDisplay = (role: UserRole) =>
     role === 'admin' ? 'Admin' : role === 'panitia' ? 'Panitia' : 'Guru';
 
@@ -1072,63 +1369,102 @@ export function AdminHubView({
 
       {readOnly && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[11px] sm:text-xs text-amber-900">
-          Anda masuk sebagai <strong>Panitia (Hanya Baca)</strong>. Seluruh data dapat dipantau, namun penambahan, penyuntingan, impor, dan pengiriman WA hanya dapat dilakukan oleh Admin.
+          {isBroadViewer
+            ? `Anda masuk sebagai Panitia. Data master hanya-baca${
+                canManageDeadlines || canBroadcastWa || canEditIdentitas
+                  ? ', dengan akses tugas khusus yang diizinkan oleh Admin.'
+                  : '.'
+              }`
+            : 'Anda mengakses panel khusus sesuai izin akun yang diberikan oleh Admin.'}
         </div>
       )}
 
-      {/* Grouped Sub-Tabs (4 Primary Groups + Nested Sub-Tabs) */}
+      {/* Grouped Sub-Tabs (Primary Groups + Nested Sub-Tabs) */}
       {(() => {
         const activeGroup = getAdminGroupForTab(tab);
         const groups: Array<{id: AdminGroupTab; label: string; defaultTab: AdminSubTab}> = [
-          {id: 'akademik', label: 'Master Akademik', defaultTab: 'siswa'},
-          {id: 'program', label: 'Program Unggulan', defaultTab: 'program'},
-          {id: 'guru', label: 'Guru & Pemetaan', defaultTab: 'akun'},
-          {id: 'pengaturan', label: 'Pengaturan & WAHA', defaultTab: 'profil'},
+          ...(isBroadViewer || canManageDeadlines
+            ? [
+                {
+                  id: 'akademik' as const,
+                  label: isBroadViewer ? 'Master Akademik' : 'Jadwal & Deadline',
+                  defaultTab: (isBroadViewer ? 'siswa' : 'kelas_mapel') as AdminSubTab,
+                },
+              ]
+            : []),
+          ...(isBroadViewer
+            ? [{id: 'program' as const, label: 'Program Unggulan', defaultTab: 'program' as const}]
+            : []),
+          ...(isBroadViewer
+            ? [{id: 'guru' as const, label: 'Guru & Pemetaan', defaultTab: 'akun' as const}]
+            : []),
+          ...(isBroadViewer || canBroadcastWa
+            ? [
+                {
+                  id: 'pengaturan' as const,
+                  label: isBroadViewer ? 'Pengaturan & WAHA' : 'WhatsApp WAHA',
+                  defaultTab: (isBroadViewer ? 'profil' : 'waha') as AdminSubTab,
+                },
+              ]
+            : []),
         ];
         const nestedByGroup: Partial<
           Record<AdminGroupTab, Array<{id: AdminSubTab; label: string}>>
         > = {
           akademik: [
-            {id: 'siswa', label: `Data Siswa (${activeSiswaCount})`},
-            {id: 'kelas_mapel', label: 'Kelas & Mapel'},
+            ...(isBroadViewer ? [{id: 'siswa' as const, label: `Data Siswa (${activeSiswaCount})`}] : []),
+            ...(isBroadViewer || canManageDeadlines
+              ? [
+                  {
+                    id: 'kelas_mapel' as const,
+                    label: isBroadViewer ? 'Kelas, Mapel & Deadline' : 'Jadwal Ujian & Deadline',
+                  },
+                ]
+              : []),
           ],
-          guru: [
-            {id: 'akun', label: `Akun Guru (${profiles.length})`},
-            {id: 'pemetaan', label: `Pemetaan Guru (${mappings.length})`},
-          ],
+          guru: isBroadViewer
+            ? [
+                {id: 'akun', label: `Akun Guru (${profiles.length})`},
+                {id: 'pemetaan', label: `Pemetaan Guru (${mappings.length})`},
+              ]
+            : undefined,
           pengaturan: [
-            {id: 'profil', label: 'Setting & Profil Sekolah'},
-            {id: 'waha', label: 'WhatsApp WAHA'},
+            ...(isBroadViewer ? [{id: 'profil' as const, label: 'Setting & Profil Sekolah'}] : []),
+            ...(isBroadViewer ? [{id: 'akses' as const, label: 'Peran & Akses'}] : []),
+            ...(isBroadViewer || canBroadcastWa ? [{id: 'waha' as const, label: 'WhatsApp WAHA'}] : []),
           ],
         };
-        const nestedTabs = nestedByGroup[activeGroup];
+        const rawNested = nestedByGroup[activeGroup];
+        const nestedTabs = rawNested && rawNested.length > 1 ? rawNested : undefined;
 
         return (
           <div className="flex flex-col items-start gap-2">
-            <div className="grid grid-cols-2 sm:inline-flex sm:flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-xl w-full sm:w-auto">
-              {groups.map((g) => {
-                const active = activeGroup === g.id;
-                return (
-                  <button
-                    key={g.id}
-                    type="button"
-                    onClick={() => {
-                      if (!active) setTab(g.defaultTab);
-                    }}
-                    className={`min-h-[38px] sm:min-h-[40px] px-2.5 sm:px-4 rounded-lg text-[11px] sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                      active
-                        ? 'bg-white text-teal-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {g.label}
-                  </button>
-                );
-              })}
-            </div>
+            {groups.length > 1 && (
+              <div className="grid grid-cols-2 sm:inline-flex sm:flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-xl w-full sm:w-auto">
+                {groups.map((g) => {
+                  const active = activeGroup === g.id;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => {
+                        if (!active) setTab(g.defaultTab);
+                      }}
+                      className={`min-h-[38px] sm:min-h-[40px] px-2.5 sm:px-4 rounded-lg text-[11px] sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        active
+                          ? 'bg-white text-teal-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {g.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {nestedTabs && (
-              <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl w-full sm:w-auto">
+              <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl w-full sm:w-auto">
                 {nestedTabs.map((t) => {
                   const active = tab === t.id;
                   return (
@@ -1393,7 +1729,7 @@ export function AdminHubView({
                                 }`}
                               >
                                 <FileText className="w-3.5 h-3.5" />
-                                <span>{readOnly ? 'Lihat Identitas' : 'Identitas'}</span>
+                                <span>{canEditIdentitas ? 'Identitas' : 'Lihat Identitas'}</span>
                               </button>
                             )}
                             {!readOnly && (
@@ -1486,8 +1822,129 @@ export function AdminHubView({
           pengaturan={pengaturan}
           activeKelasList={activeKelasList}
           readOnly={readOnly}
+          canBroadcast={canBroadcastWa}
           onPengaturanChanged={onPengaturanChanged}
         />
+      )}
+
+      {tab === 'akses' && (
+        <div className="space-y-4">
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <ShieldCheck className="w-5 h-5 text-teal-700 shrink-0 mt-0.5" />
+                <div>
+                  <h2 className="font-display text-sm sm:text-lg font-bold text-slate-900">
+                    Matriks Peran &amp; Hak Akses
+                  </h2>
+                  <p className="text-[11px] sm:text-xs text-slate-600 mt-0.5 leading-relaxed">
+                    Atur izin bawaan per kelompok peran (Guru Mapel, Wali Kelas, Panitia). Akun{' '}
+                    <strong>Admin</strong> selalu memiliki akses penuh. Pengecualian per akun dapat
+                    diatur melalui tombol <strong>Atur Akses</strong> di tab Akun Guru.
+                  </p>
+                </div>
+              </div>
+
+              {!readOnly && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleResetRoleAccessDefault}
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset Bawaan</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingRoleAccess || !hasRoleAccessChanges}
+                    onClick={() => void handleSaveRoleAccess()}
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingRoleAccess ? 'Menyimpan...' : 'Simpan Matriks Akses'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {pengaturan.akses_migration_required && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] sm:text-xs text-amber-900 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div>
+                  Kolom <code className="font-mono font-semibold">akses_peran</code> belum aktif di
+                  database. Jalankan{' '}
+                  <code className="font-mono font-semibold">
+                    supabase/migrations/20261212_deadline_dan_akses.sql
+                  </code>{' '}
+                  di Supabase SQL Editor agar matriks akses dapat disimpan permanen.
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-4">
+              {PERMISSION_GROUPS.map((group) => (
+                <div
+                  key={group.title}
+                  className="border border-slate-200 rounded-xl overflow-hidden"
+                >
+                  <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-800">
+                    {group.title}
+                  </div>
+                  <div className="divide-y divide-slate-100">
+                    {group.items.map((perm) => (
+                      <div
+                        key={perm.key}
+                        className="p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs sm:text-sm font-semibold text-slate-900">
+                            {perm.label}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                            {perm.description}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2 sm:gap-3 shrink-0 lg:w-[340px]">
+                          {ACCESS_GROUPS.map((g) => {
+                            const allowed = Boolean(roleAccessDraft[g.key]?.[perm.key]);
+                            return (
+                              <button
+                                key={g.key}
+                                type="button"
+                                role="switch"
+                                aria-checked={allowed}
+                                disabled={readOnly}
+                                onClick={() => handleToggleRolePerm(g.key, perm.key)}
+                                className={`min-h-[42px] px-2 py-1.5 rounded-xl border text-center transition-colors flex flex-col items-center justify-center gap-0.5 cursor-pointer disabled:opacity-60 ${
+                                  allowed
+                                    ? 'border-teal-300 bg-teal-50/70 text-teal-900'
+                                    : 'border-slate-200 bg-slate-50 text-slate-500'
+                                }`}
+                              >
+                                <span className="text-[10px] font-semibold leading-tight truncate max-w-full">
+                                  {g.shortLabel}
+                                </span>
+                                <span
+                                  className={`text-[10px] font-bold uppercase ${
+                                    allowed ? 'text-teal-700' : 'text-slate-400'
+                                  }`}
+                                >
+                                  {allowed ? 'Izinkan' : 'Nonaktif'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       )}
 
       {tab === 'profil' && (
@@ -2055,13 +2512,18 @@ export function AdminHubView({
 
       {tab === 'kelas_mapel' && (
         <div className="space-y-4">
-          {!readOnly && (
+          {(isBroadViewer || canManageDeadlines) && (
             <div className="flex overflow-x-auto sm:inline-flex sm:flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-xl max-w-full">
               {(
                 [
-                  {id: 'manual', label: 'Kelola Manual'},
-                  {id: 'impor', label: 'Impor Daftar Mapel (TSV)'},
-                ] as const
+                  ...(isBroadViewer ? [{id: 'manual' as const, label: 'Kelola Manual'}] : []),
+                  ...(isBroadViewer || canManageDeadlines
+                    ? [{id: 'jadwal' as const, label: 'Jadwal Ujian & Deadline RT/RPH'}]
+                    : []),
+                  ...(isBroadViewer && !readOnly
+                    ? [{id: 'impor' as const, label: 'Impor Daftar Mapel (TSV)'}]
+                    : []),
+                ]
               ).map((m) => (
                 <button
                   key={m.id}
@@ -2086,6 +2548,234 @@ export function AdminHubView({
               fixedKind="mapel"
               onImported={() => void loadAll()}
             />
+          ) : kelasMapelMode === 'jadwal' ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <CalendarClock className="w-5 h-5 text-teal-700 shrink-0 mt-0.5" />
+                  <div>
+                    <h2 className="font-display text-sm sm:text-lg font-bold text-slate-900">
+                      Jadwal Ujian {examCode} &amp; Deadline Isi RT/RPH
+                    </h2>
+                    <p className="text-[11px] sm:text-xs text-slate-600 mt-0.5 leading-relaxed">
+                      Atur batas waktu pengisian RT &amp; RPH yang berbeda per mata pelajaran (zona waktu{' '}
+                      <strong>WIB</strong>). Melewati deadline, nilai RT &amp; RPH mapel tersebut
+                      otomatis dikunci untuk guru meskipun periode input masih dibuka.
+                    </p>
+                  </div>
+                </div>
+
+                {canManageDeadlines && (
+                  <button
+                    type="button"
+                    disabled={savingDeadlines || !hasDeadlineChanges}
+                    onClick={() => void handleSaveAllDeadlines()}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold shrink-0 cursor-pointer"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>{savingDeadlines ? 'Menyimpan...' : 'Simpan Semua Jadwal'}</span>
+                  </button>
+                )}
+              </div>
+
+              {deadlineMigrationRequired && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <div>
+                    Kolom <code className="font-mono font-semibold">tanggal_ujian</code> dan{' '}
+                    <code className="font-mono font-semibold">deadline_rt_rph</code> belum aktif di
+                    database. Jalankan{' '}
+                    <code className="font-mono font-semibold">
+                      supabase/migrations/20261212_deadline_dan_akses.sql
+                    </code>{' '}
+                    di Supabase SQL Editor agar jadwal &amp; deadline mapel dapat disimpan.
+                  </div>
+                </div>
+              )}
+
+              {canManageDeadlines && activeMapelList.length > 0 && (
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-slate-700 font-medium">
+                    Isi cepat deadline dari Tanggal Ujian (pukul 23:59 WIB):
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleApplyExamOffsetAll(-1)}
+                      className="min-h-[32px] px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer"
+                    >
+                      Semua H-1 Ujian
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleApplyExamOffsetAll(0)}
+                      className="min-h-[32px] px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer"
+                    >
+                      Semua Hari H Ujian
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleApplyExamOffsetAll(1)}
+                      className="min-h-[32px] px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer"
+                    >
+                      Semua H+1 Ujian
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {activeMapelList.length === 0 ? (
+                <div className="p-6 text-center text-xs sm:text-sm text-slate-500">
+                  Belum ada mata pelajaran aktif.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                  {activeMapelList.map((m, idx) => {
+                    const draft = deadlineDrafts[m.id] || {
+                      tanggal_ujian: normalizeDateInput(m.tanggal_ujian),
+                      deadline_rt_rph: normalizeDeadlineInput(m.deadline_rt_rph),
+                    };
+                    const dlStatus = getMapelDeadlineStatus({
+                      tanggal_ujian: draft.tanggal_ujian || undefined,
+                      deadline_rt_rph: m.hanya_sas ? undefined : draft.deadline_rt_rph || undefined,
+                      hanya_sas: m.hanya_sas,
+                    });
+                    const dlBadgeClass =
+                      dlStatus.tone === 'rose'
+                        ? 'border-rose-200 bg-rose-50 text-rose-700'
+                        : dlStatus.tone === 'amber'
+                          ? 'border-amber-200 bg-amber-50 text-amber-800'
+                          : dlStatus.tone === 'emerald'
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                            : 'border-slate-200 bg-slate-50 text-slate-600';
+                    const hasScheduleBadge = Boolean(
+                      dlStatus.short_badge || dlStatus.detail_text
+                    );
+
+                    return (
+                      <div
+                        key={m.id}
+                        className="p-3.5 sm:px-4 grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-center bg-white text-xs sm:text-sm"
+                      >
+                        <div className="lg:col-span-4 min-w-0">
+                          <div className="font-semibold text-slate-900">
+                            <span className="font-mono text-[11px] text-slate-400 mr-1.5 tabular-nums">
+                              #{idx + 1}
+                            </span>
+                            {m.nama}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            {m.hanya_sas && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-medium text-slate-600">
+                                Hanya {examCode}
+                              </span>
+                            )}
+                            {hasScheduleBadge ? (
+                              <span
+                                title={dlStatus.detail_text}
+                                className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${dlBadgeClass}`}
+                              >
+                                <Clock className="w-2.5 h-2.5 shrink-0" />
+                                <span>{dlStatus.detail_text || dlStatus.short_badge}</span>
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">
+                                Belum ada batas waktu khusus
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="lg:col-span-3">
+                          <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                            Tanggal Ujian {examCode}
+                          </label>
+                          <input
+                            type="date"
+                            disabled={!canManageDeadlines}
+                            value={draft.tanggal_ujian}
+                            onChange={(e) =>
+                              setDeadlineDrafts((prev) => ({
+                                ...prev,
+                                [m.id]: {...draft, tanggal_ujian: e.target.value},
+                              }))
+                            }
+                            className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs font-mono bg-white disabled:bg-slate-100"
+                          />
+                        </div>
+
+                        <div className="lg:col-span-3">
+                          <label className="block text-[10px] font-semibold text-slate-500 mb-1">
+                            Deadline Isi RT &amp; RPH (WIB)
+                          </label>
+                          {m.hanya_sas ? (
+                            <div className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 bg-slate-50 text-[11px] text-slate-400 flex items-center">
+                              Tidak perlu RT/RPH
+                            </div>
+                          ) : (
+                            <input
+                              type="datetime-local"
+                              disabled={!canManageDeadlines}
+                              value={draft.deadline_rt_rph}
+                              onChange={(e) =>
+                                setDeadlineDrafts((prev) => ({
+                                  ...prev,
+                                  [m.id]: {...draft, deadline_rt_rph: e.target.value},
+                                }))
+                              }
+                              className="w-full min-h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs font-mono bg-white disabled:bg-slate-100"
+                            />
+                          )}
+                        </div>
+
+                        <div className="lg:col-span-2 flex flex-wrap items-center lg:justify-end gap-1 pt-1 lg:pt-4">
+                          {canManageDeadlines && !m.hanya_sas && draft.tanggal_ujian && (
+                            <>
+                              {([-1, 0, 1] as const).map((offset) => (
+                                <button
+                                  key={offset}
+                                  type="button"
+                                  onClick={() => {
+                                    const suggested = suggestDeadlineFromExamDate(
+                                      draft.tanggal_ujian,
+                                      offset
+                                    );
+                                    if (suggested) {
+                                      setDeadlineDrafts((prev) => ({
+                                        ...prev,
+                                        [m.id]: {...draft, deadline_rt_rph: suggested},
+                                      }));
+                                    }
+                                  }}
+                                  className="min-h-[30px] px-2 rounded-md border border-slate-200 bg-slate-50 hover:bg-teal-50 hover:border-teal-300 text-[10px] font-semibold text-slate-700 cursor-pointer"
+                                >
+                                  {offset === -1 ? 'H-1' : offset === 0 ? 'Hari H' : 'H+1'}
+                                </button>
+                              ))}
+                            </>
+                          )}
+                          {canManageDeadlines && (draft.tanggal_ujian || draft.deadline_rt_rph) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeadlineDrafts((prev) => ({
+                                  ...prev,
+                                  [m.id]: {tanggal_ujian: '', deadline_rt_rph: ''},
+                                }))
+                              }
+                              title="Kosongkan jadwal & deadline mapel ini"
+                              className="min-h-[30px] px-2 rounded-md border border-slate-200 text-[10px] text-slate-500 hover:text-red-700 hover:bg-red-50 cursor-pointer"
+                            >
+                              Reset
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-start">
               {/* Dynamic Kelas */}
@@ -2496,16 +3186,27 @@ export function AdminHubView({
                                   </span>
                                 )}
                               </div>
-                              <button
-                                type="button"
-                                disabled={readOnly}
-                                onClick={() => void handleToggleHanyaSas(m)}
-                                className="text-[11px] text-slate-500 hover:text-teal-700 mt-0.5 disabled:hover:text-slate-500 cursor-pointer"
-                              >
-                                {m.hanya_sas
-                                  ? `Mode: Hanya ${examCode}`
-                                  : `Mode: ${examCode} + RT + RPH`}
-                              </button>
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
+                                <button
+                                  type="button"
+                                  disabled={readOnly}
+                                  onClick={() => void handleToggleHanyaSas(m)}
+                                  className="text-[11px] text-slate-500 hover:text-teal-700 disabled:hover:text-slate-500 cursor-pointer"
+                                >
+                                  {m.hanya_sas
+                                    ? `Mode: Hanya ${examCode}`
+                                    : `Mode: ${examCode} + RT + RPH`}
+                                </button>
+                                {(m.tanggal_ujian || m.deadline_rt_rph) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setKelasMapelMode('jadwal')}
+                                    className="text-[11px] text-teal-700 hover:underline font-medium cursor-pointer"
+                                  >
+                                    · {getMapelDeadlineStatus(m).detail_text || getMapelDeadlineStatus(m).short_badge}
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           </div>
 
@@ -2660,12 +3361,30 @@ export function AdminHubView({
             </div>
           )}
 
-          {profileMigrationRequired && (
+          {(profileMigrationRequired || overrideMigrationRequired) && (
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-              <div>
-                Kolom <code className="font-mono font-semibold">nip</code> pada akun guru belum tersedia di database. Jalankan{' '}
-                <code className="font-mono font-semibold">supabase/migrations/20261210_profile_nip.sql</code> di Supabase SQL Editor bila ingin menyimpan NIP Wali Kelas.
+              <div className="space-y-1">
+                {profileMigrationRequired && (
+                  <div>
+                    Kolom <code className="font-mono font-semibold">nip</code> pada akun guru belum
+                    tersedia di database. Jalankan{' '}
+                    <code className="font-mono font-semibold">
+                      supabase/migrations/20261210_profile_nip.sql
+                    </code>
+                    .
+                  </div>
+                )}
+                {overrideMigrationRequired && (
+                  <div>
+                    Kolom <code className="font-mono font-semibold">akses_override</code> belum
+                    tersedia di database. Jalankan{' '}
+                    <code className="font-mono font-semibold">
+                      supabase/migrations/20261212_deadline_dan_akses.sql
+                    </code>{' '}
+                    di Supabase SQL Editor agar override akses per akun dapat disimpan.
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -2822,10 +3541,16 @@ export function AdminHubView({
                   ) : (
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                       <div className="min-w-0">
-                        <div className="font-semibold text-xs sm:text-sm text-slate-900">
-                          {p.nama}
+                        <div className="font-semibold text-xs sm:text-sm text-slate-900 flex flex-wrap items-center gap-1.5">
+                          <span>{p.nama}</span>
                           {!p.aktif && (
-                            <span className="ml-2 text-xs text-slate-400">(Nonaktif)</span>
+                            <span className="text-xs text-slate-400 font-normal">(Nonaktif)</span>
+                          )}
+                          {p.role !== 'admin' && countActiveOverrides(p.akses_override) > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-800">
+                              <ShieldCheck className="w-3 h-3" />
+                              {countActiveOverrides(p.akses_override)} override akses
+                            </span>
                           )}
                         </div>
                         <div className="text-[11px] sm:text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2">
@@ -2865,6 +3590,21 @@ export function AdminHubView({
                             >
                               <Unlock className="w-3.5 h-3.5" />
                               <span>Buka Kunci</span>
+                            </button>
+                          )}
+
+                          {p.role !== 'admin' && (
+                            <button
+                              type="button"
+                              onClick={() => openOverrideModal(p)}
+                              className={`inline-flex items-center gap-1 min-h-[36px] px-3 rounded-lg border text-xs font-semibold cursor-pointer ${
+                                countActiveOverrides(p.akses_override) > 0
+                                  ? 'border-teal-300 bg-teal-50 text-teal-900 hover:bg-teal-100'
+                                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5 text-teal-700" />
+                              <span>Atur Akses</span>
                             </button>
                           )}
 
@@ -3300,7 +4040,7 @@ export function AdminHubView({
                     </label>
                     {isSelect ? (
                       <select
-                        disabled={readOnly}
+                        disabled={!canEditIdentitas}
                         value={rawVal}
                         onChange={(e) =>
                           setIdentitasForm((prev) => ({...prev, [field.key]: e.target.value}))
@@ -3317,7 +4057,7 @@ export function AdminHubView({
                     ) : (
                       <input
                         type={field.type}
-                        disabled={readOnly}
+                        disabled={!canEditIdentitas}
                         value={isDate ? toDateInputValue(rawVal) : rawVal}
                         onChange={(e) =>
                           setIdentitasForm((prev) => ({...prev, [field.key]: e.target.value}))
@@ -3340,7 +4080,7 @@ export function AdminHubView({
                 </label>
                 <input
                   type="text"
-                  disabled={readOnly}
+                  disabled={!canEditIdentitas}
                   value={identitasForm.alamat}
                   onChange={(e) => setIdentitasForm((prev) => ({...prev, alamat: e.target.value}))}
                   placeholder="Alamat lengkap siswa..."
@@ -3357,7 +4097,7 @@ export function AdminHubView({
               >
                 Tutup
               </button>
-              {!readOnly && (
+              {canEditIdentitas && (
                 <button
                   type="submit"
                   disabled={savingIdentitas}
@@ -3368,6 +4108,165 @@ export function AdminHubView({
                 </button>
               )}
             </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Override Hak Akses Per Akun */}
+      {overrideModalProfile && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-sm p-0 sm:p-4"
+          onClick={() => setOverrideModalProfile(null)}
+        >
+          <form
+            onSubmit={handleSaveAccountOverride}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-2xl bg-white rounded-t-2xl sm:rounded-2xl border border-slate-200 shadow-xl p-4 sm:p-6 max-h-[90vh] overflow-y-auto space-y-4"
+          >
+            {(() => {
+              const groupKey = resolveAccessGroup(overrideModalProfile);
+              const groupMeta = ACCESS_GROUPS.find((g) => g.key === groupKey);
+              const roleDefaults: Partial<Record<PermissionKey, boolean>> =
+                groupKey === 'admin' ? {} : savedRoleAccess[groupKey] || {};
+              return (
+                <>
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="text-[11px] font-medium text-teal-700">
+                        Override Akses Akun · Peran Dasar:{' '}
+                        {groupMeta?.label || (groupKey === 'admin' ? 'Admin' : 'Guru Mapel')}
+                        {overrideModalProfile.kelas_wali
+                          ? ` (Wali ${overrideModalProfile.kelas_wali})`
+                          : ''}
+                      </div>
+                      <h3 className="font-display text-base sm:text-lg font-bold text-slate-900">
+                        {overrideModalProfile.nama}
+                      </h3>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Pilih <strong>Ikuti Peran</strong> agar mengikuti matriks default, atau pilih{' '}
+                        <strong>Izinkan</strong> / <strong>Larang</strong> untuk pengecualian khusus akun ini.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setOverrideModalProfile(null)}
+                      aria-label="Tutup modal override akses"
+                      className="min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="space-y-3">
+                    {PERMISSION_GROUPS.map((group) => (
+                      <div
+                        key={group.title}
+                        className="border border-slate-200 rounded-xl overflow-hidden"
+                      >
+                        <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-700">
+                          {group.title}
+                        </div>
+                        <div className="divide-y divide-slate-100">
+                          {group.items.map((perm) => {
+                            const roleDefault =
+                              groupKey === 'admin' ? true : Boolean(roleDefaults[perm.key]);
+                            const ovVal = overrideDraft[perm.key];
+                            const currentState: 'inherit' | 'allow' | 'deny' =
+                              ovVal === true ? 'allow' : ovVal === false ? 'deny' : 'inherit';
+
+                            return (
+                              <div
+                                key={perm.key}
+                                className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-white"
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-xs sm:text-sm font-semibold text-slate-900">
+                                    {perm.label}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    Bawaan peran:{' '}
+                                    <span
+                                      className={
+                                        roleDefault
+                                          ? 'font-semibold text-teal-700'
+                                          : 'font-semibold text-slate-600'
+                                      }
+                                    >
+                                      {roleDefault ? 'Diizinkan' : 'Tidak Aktif'}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-xl shrink-0">
+                                  {(
+                                    [
+                                      {id: 'inherit', label: `Ikuti (${roleDefault ? 'Ya' : 'Tidak'})`},
+                                      {id: 'allow', label: 'Izinkan'},
+                                      {id: 'deny', label: 'Larang'},
+                                    ] as const
+                                  ).map((opt) => {
+                                    const active = currentState === opt.id;
+                                    const activeClass =
+                                      opt.id === 'allow'
+                                        ? 'bg-emerald-600 text-white shadow-xs'
+                                        : opt.id === 'deny'
+                                          ? 'bg-rose-600 text-white shadow-xs'
+                                          : 'bg-white text-slate-900 shadow-xs';
+                                    return (
+                                      <button
+                                        key={opt.id}
+                                        type="button"
+                                        onClick={() => handleSetOverrideState(perm.key, opt.id)}
+                                        className={`min-h-[32px] px-2.5 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                                          active
+                                            ? activeClass
+                                            : 'text-slate-600 hover:text-slate-900'
+                                        }`}
+                                      >
+                                        {opt.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => setOverrideDraft({})}
+                      className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Reset Semua ke Peran</span>
+                    </button>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setOverrideModalProfile(null)}
+                        className="min-h-[40px] px-4 rounded-xl border border-slate-200 text-xs sm:text-sm font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingOverride}
+                        className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-teal-700 text-white text-xs sm:text-sm font-semibold hover:bg-teal-800 disabled:opacity-60 cursor-pointer"
+                      >
+                        <Save className="w-4 h-4" />
+                        <span>{savingOverride ? 'Menyimpan...' : 'Simpan Akses Akun'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
           </form>
         </div>
       )}

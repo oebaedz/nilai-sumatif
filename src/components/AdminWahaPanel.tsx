@@ -37,6 +37,7 @@ interface Props {
   pengaturan?: PengaturanData;
   activeKelasList?: KelasItem[];
   readOnly?: boolean;
+  canBroadcast?: boolean;
   onPengaturanChanged?: (next: PengaturanData) => void;
 }
 
@@ -50,8 +51,10 @@ export function AdminWahaPanel({
   pengaturan,
   activeKelasList = [],
   readOnly,
+  canBroadcast,
   onPengaturanChanged,
 }: Props) {
+  const allowBroadcast = canBroadcast ?? !readOnly;
   const toast = useToast();
   const [tipe, setTipe] = useState<WahaTargetType>('pengingat');
   const [broadcastFilter, setBroadcastFilter] = useState('semua_guru');
@@ -670,7 +673,7 @@ export function AdminWahaPanel({
 
           <button
             type="button"
-            disabled={readOnly || sending || selectedRecipients.length === 0}
+            disabled={!allowBroadcast || sending || selectedRecipients.length === 0}
             onClick={() => void handleSend()}
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[40px] sm:min-h-[44px] px-4 rounded-xl bg-teal-700 text-white text-xs sm:text-sm font-semibold hover:bg-teal-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >

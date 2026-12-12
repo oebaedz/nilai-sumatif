@@ -1,7 +1,9 @@
-import {Award, CheckCircle2, ChevronRight, Clock, Inbox, Lock, User} from 'lucide-react';
+import {Award, CalendarClock, CheckCircle2, ChevronRight, Clock, Inbox, Lock, User} from 'lucide-react';
 import {useEffect, useMemo, useState} from 'react';
 import {apiFetchCached, getApiCache} from '../lib/api';
+import {getMapelDeadlineStatus} from '../lib/deadline';
 import {getExamShortCode} from '../lib/examLabel';
+import {hasPermission} from '../lib/permissions';
 import type {
   KanvasAssignmentCard,
   PengaturanData,
@@ -39,6 +41,25 @@ function AssignmentCardButton({
   onClick: () => void;
 }) {
   const pct = card.total_siswa > 0 ? Math.round((card.terisi / card.total_siswa) * 100) : 0;
+  const deadlineStatus = useMemo(
+    () =>
+      getMapelDeadlineStatus({
+        tanggal_ujian: card.tanggal_ujian,
+        deadline_rt_rph: card.deadline_rt_rph,
+        hanya_sas: card.hanya_sas,
+      }),
+    [card.tanggal_ujian, card.deadline_rt_rph, card.hanya_sas]
+  );
+
+  const deadlinePillClass =
+    deadlineStatus.tone === 'rose'
+      ? 'border-rose-200 bg-rose-50 text-rose-700'
+      : deadlineStatus.tone === 'amber'
+        ? 'border-amber-200 bg-amber-50 text-amber-800'
+        : deadlineStatus.tone === 'emerald'
+          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+          : 'border-slate-200 bg-slate-50 text-slate-600';
+  const hasScheduleBadge = Boolean(deadlineStatus.short_badge || deadlineStatus.detail_text);
 
   return (
     <button
@@ -65,6 +86,28 @@ function AssignmentCardButton({
           {showTeacherName && card.guru_nama && (
             <div className="mt-0.5 text-[10px] sm:text-[11px] text-slate-500 truncate">
               {card.guru_nama}
+            </div>
+          )}
+          {(hasScheduleBadge || (!card.can_edit && card.edit_reason)) && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1">
+              {hasScheduleBadge && (
+                <span
+                  title={deadlineStatus.detail_text}
+                  className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold leading-none ${deadlinePillClass}`}
+                >
+                  <CalendarClock className="w-2.5 h-2.5 shrink-0" />
+                  <span>{deadlineStatus.short_badge || deadlineStatus.detail_text}</span>
+                </span>
+              )}
+              {!card.can_edit && (
+                <span
+                  title={card.edit_reason || 'Mode baca'}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-slate-600"
+                >
+                  <Lock className="w-2.5 h-2.5 shrink-0" />
+                  <span>Terkunci</span>
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -245,7 +288,8 @@ export function TeacherHomeView({
     [filteredCards]
   );
 
-  const isAdminOrPanitia = user.role === 'admin' || user.role === 'panitia';
+  const isAdminOrPanitia =
+    user.role === 'admin' || hasPermission(user, pengaturan, 'monitoring.kelengkapan_all');
   const cpTpAktif = pengaturan.input_cp_tp_dibuka ?? true;
   const showCpTp = user.role === 'admin' || cpTpAktif;
   const examCode = getExamShortCode(pengaturan.judul_sumatif);
@@ -414,7 +458,7 @@ export function TeacherHomeView({
                     Buka Leger Kelas {user.kelas_wali}
                   </button>
                 )}
-                {isAdminOrPanitia && onOpenAdmin && (
+                {onOpenAdmin && (
                   <button
                     type="button"
                     onClick={onOpenAdmin}

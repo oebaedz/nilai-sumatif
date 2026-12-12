@@ -3,6 +3,7 @@ import {useCallback, useEffect, useMemo, useState} from 'react';
 import {apiFetch, apiFetchCached, getApiCache} from '../lib/api';
 import {getExamShortCode} from '../lib/examLabel';
 import {exportLegerToExcel} from '../lib/excelExport';
+import {hasPermission} from '../lib/permissions';
 import type {
   KelasItem,
   LegerCell,
@@ -197,15 +198,6 @@ export function LegerRemidiView({user, pengaturan, initialKelas}: Props) {
     return remidiList.filter((r) => r.mapel_id === filterRemidiMapel);
   }, [remidiList, filterRemidiMapel]);
 
-  const isTeacherViewingOwnMapelsOnly =
-    user.role === 'guru' && leger && user.kelas_wali !== leger.kelas;
-  const examCode = getExamShortCode((leger?.pengaturan || pengaturan)?.judul_sumatif);
-  const effectiveKelasForWa = leger?.kelas || selectedKelas;
-  const canSendClassWa =
-    Boolean(effectiveKelasForWa) &&
-    (user.role === 'admin' || (user.role === 'guru' && user.kelas_wali === effectiveKelasForWa));
-  const panitiaHasEditableMapels =
-    user.role === 'panitia' && Boolean(leger && leger.editable_mapel_ids.length > 0);
   const effectivePengaturan = useMemo(() => {
     if (!leger?.pengaturan && !pengaturan) return undefined;
     return {
@@ -213,6 +205,17 @@ export function LegerRemidiView({user, pengaturan, initialKelas}: Props) {
       ...(pengaturan?.waha_groups ? {waha_groups: pengaturan.waha_groups} : {}),
     };
   }, [leger?.pengaturan, pengaturan]);
+  const canSeeAllMonitoring = hasPermission(user, effectivePengaturan, 'monitoring.kelengkapan_all');
+  const isTeacherViewingOwnMapelsOnly =
+    !canSeeAllMonitoring && user.role === 'guru' && leger && user.kelas_wali !== leger.kelas;
+  const examCode = getExamShortCode(effectivePengaturan?.judul_sumatif);
+  const effectiveKelasForWa = leger?.kelas || selectedKelas;
+  const canSendClassWa =
+    Boolean(effectiveKelasForWa) &&
+    hasPermission(user, effectivePengaturan, 'wa.share_rekap_image') &&
+    (canSeeAllMonitoring || user.kelas_wali === effectiveKelasForWa);
+  const panitiaHasEditableMapels =
+    user.role === 'panitia' && Boolean(leger && leger.editable_mapel_ids.length > 0);
 
   return (
     <div className="space-y-3.5 sm:space-y-4">
@@ -608,12 +611,12 @@ export function LegerRemidiView({user, pengaturan, initialKelas}: Props) {
                 </button>
               ) : (
                 <p className="text-[11px] sm:text-xs text-slate-500 text-center">
-                  {user.role === 'panitia'
-                    ? 'Peran Panitia hanya dapat mengubah mapel yang Anda ampu saat input dibuka.'
-                    : selectedCell.mapel.hanya_sas
-                      ? `Mapel ini hanya menggunakan ${examCode} yang dikelola Admin.`
+                  {selectedCell.mapel.hanya_sas
+                    ? `Mapel ini hanya menggunakan ${examCode} yang dikelola sesuai izin ${examCode}.`
+                    : user.role === 'panitia' && !leger?.can_edit_all_rt_rph
+                      ? 'Peran Panitia hanya dapat mengubah mapel yang Anda ampu sesuai izin dan jadwal mapel.'
                       : leger?.pengaturan.input_dibuka
-                        ? 'Perubahan nilai dilakukan oleh guru pengampu saat input dibuka.'
+                        ? 'Nilai ini terkunci oleh batas waktu mapel atau izin akun Anda.'
                         : 'Anda tidak memiliki hak ubah pada sel nilai ini.'}
                 </p>
               )}

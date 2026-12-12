@@ -19,6 +19,11 @@ import type {
 } from '../src/types.js';
 import {normalizeKonversiConfig} from '../src/lib/programKonversi.js';
 import {
+  normalizeAccountOverride,
+  normalizeRoleAccessMatrix,
+} from '../src/lib/permissions.js';
+import {normalizeDateInput, normalizeDeadlineInput} from '../src/lib/deadline.js';
+import {
   getDefaultWahaFunctionName,
   getSupabaseAdmin,
   SB_TABLES,
@@ -138,6 +143,9 @@ function normalizePengaturanRow(
   const hasWahaGroupsColumn = Boolean(
     row && Object.prototype.hasOwnProperty.call(row, 'waha_groups')
   );
+  const hasAksesPeranColumn = Boolean(
+    row && Object.prototype.hasOwnProperty.call(row, 'akses_peran')
+  );
   return {
     id: 1,
     input_dibuka: row?.input_dibuka ?? true,
@@ -162,6 +170,8 @@ function normalizePengaturanRow(
     konversi_migration_required: Boolean(row && !hasKonversiColumn),
     waha_groups: normalizeWahaGroups(row?.waha_groups),
     waha_groups_migration_required: Boolean(row && !hasWahaGroupsColumn),
+    akses_peran: normalizeRoleAccessMatrix(row?.akses_peran),
+    akses_migration_required: Boolean(row && !hasAksesPeranColumn),
     updated_at: row?.updated_at,
   };
 }
@@ -208,6 +218,11 @@ export async function dbUpdatePengaturan(updates: Partial<PengaturanData>): Prom
     .single();
   if (error) {
     if (isMissingColumnError(error.message)) {
+      if (error.message.toLowerCase().includes('akses_peran')) {
+        throw new Error(
+          'Kolom akses_peran belum ada di database. Silakan jalankan supabase/migrations/20261212_deadline_dan_akses.sql di Supabase SQL Editor.'
+        );
+      }
       if (error.message.toLowerCase().includes('input_cp_tp_dibuka')) {
         throw new Error(
           'Kolom input_cp_tp_dibuka belum ada di database. Silakan jalankan supabase/migrations/20261210_saklar_cp_tp.sql di Supabase SQL Editor.'
@@ -293,13 +308,17 @@ export async function dbReorderKelas(orderedIds: string[]): Promise<void> {
 }
 
 const MAPEL_BASE_COLS = 'id, nama, urutan, kkm, hanya_sas, aktif';
-const MAPEL_FULL_COLS = 'id, nama, nama_rapor, urutan, kkm, hanya_sas, aktif';
+const MAPEL_RAPOR_COLS = 'id, nama, nama_rapor, urutan, kkm, hanya_sas, aktif';
+const MAPEL_FULL_COLS =
+  'id, nama, nama_rapor, tanggal_ujian, deadline_rt_rph, urutan, kkm, hanya_sas, aktif';
 
 function normalizeMapelRow(row: Partial<MapelItem> & {id: string; nama: string}): MapelItem {
   return {
     id: row.id,
     nama: row.nama,
     nama_rapor: String(row.nama_rapor ?? '').trim(),
+    tanggal_ujian: normalizeDateInput(row.tanggal_ujian),
+    deadline_rt_rph: normalizeDeadlineInput(row.deadline_rt_rph),
     urutan: Number(row.urutan ?? 0),
     kkm: Number(row.kkm ?? 75),
     hanya_sas: Boolean(row.hanya_sas),
@@ -309,13 +328,35 @@ function normalizeMapelRow(row: Partial<MapelItem> & {id: string; nama: string})
 
 export async function dbListMapelWithMeta(
   activeOnly = true
-): Promise<{rows: MapelItem[]; migration_required: boolean}> {
+): Promise<{
+  rows: MapelItem[];
+  migration_required: boolean;
+  deadline_migration_required: boolean;
+}> {
   const supabase = requireSupabase();
   let q = supabase.from(SB_TABLES.mapel).select(MAPEL_FULL_COLS);
   if (activeOnly) q = q.eq('aktif', true);
   const {data, error} = await q.order('urutan', {ascending: true}).order('nama', {ascending: true});
   if (error) {
     if (isMissingColumnError(error.message)) {
+      let raporQ = supabase.from(SB_TABLES.mapel).select(MAPEL_RAPOR_COLS);
+      if (activeOnly) raporQ = raporQ.eq('aktif', true);
+      const raporRes = await raporQ
+        .order('urutan', {ascending: true})
+        .order('nama', {ascending: true});
+      if (!raporRes.error) {
+        return {
+          rows: (
+            (raporRes.data || []) as Array<Partial<MapelItem> & {id: string; nama: string}>
+          ).map(normalizeMapelRow),
+          migration_required: false,
+          deadline_migration_required: true,
+        };
+      }
+      if (!isMissingColumnError(raporRes.error.message)) {
+        throw new Error(raporRes.error.message);
+      }
+
       let fallbackQ = supabase.from(SB_TABLES.mapel).select(MAPEL_BASE_COLS);
       if (activeOnly) fallbackQ = fallbackQ.eq('aktif', true);
       const fallback = await fallbackQ
@@ -327,6 +368,7 @@ export async function dbListMapelWithMeta(
           normalizeMapelRow
         ),
         migration_required: true,
+        deadline_migration_required: true,
       };
     }
     throw new Error(error.message);
@@ -336,6 +378,7 @@ export async function dbListMapelWithMeta(
       normalizeMapelRow
     ),
     migration_required: false,
+    deadline_migration_required: false,
   };
 }
 
@@ -354,6 +397,17 @@ export async function dbGetMapelById(id: string): Promise<MapelItem | null> {
     .maybeSingle();
   if (error) {
     if (isMissingColumnError(error.message)) {
+      const raporRes = await supabase
+        .from(SB_TABLES.mapel)
+        .select(MAPEL_RAPOR_COLS)
+        .eq('id', id)
+        .eq('aktif', true)
+        .maybeSingle();
+      if (!raporRes.error) {
+        return raporRes.data
+          ? normalizeMapelRow(raporRes.data as Partial<MapelItem> & {id: string; nama: string})
+          : null;
+      }
       const fallback = await supabase
         .from(SB_TABLES.mapel)
         .select(MAPEL_BASE_COLS)
@@ -373,12 +427,20 @@ export async function dbGetMapelById(id: string): Promise<MapelItem | null> {
 export async function dbUpsertMapel(payload: {
   nama: string;
   nama_rapor?: string;
+  tanggal_ujian?: string;
+  deadline_rt_rph?: string;
   urutan: number;
   kkm: number;
   hanya_sas: boolean;
 }): Promise<MapelItem> {
   const supabase = requireSupabase();
   const cleanNamaRapor = typeof payload.nama_rapor === 'string' ? payload.nama_rapor.trim() : '';
+  const cleanTanggalUjian =
+    payload.tanggal_ujian !== undefined ? normalizeDateInput(payload.tanggal_ujian) : undefined;
+  const cleanDeadline =
+    payload.deadline_rt_rph !== undefined
+      ? normalizeDeadlineInput(payload.deadline_rt_rph)
+      : undefined;
   const upsertRow: Record<string, unknown> = {
     nama: payload.nama,
     urutan: payload.urutan,
@@ -389,6 +451,12 @@ export async function dbUpsertMapel(payload: {
   if (payload.nama_rapor !== undefined) {
     upsertRow.nama_rapor = cleanNamaRapor;
   }
+  if (cleanTanggalUjian !== undefined) {
+    upsertRow.tanggal_ujian = cleanTanggalUjian;
+  }
+  if (cleanDeadline !== undefined) {
+    upsertRow.deadline_rt_rph = cleanDeadline;
+  }
   const {data, error} = await supabase
     .from(SB_TABLES.mapel)
     .upsert(upsertRow, {onConflict: 'nama'})
@@ -396,7 +464,16 @@ export async function dbUpsertMapel(payload: {
     .single();
   if (error) {
     if (isMissingColumnError(error.message)) {
-      if (cleanNamaRapor) {
+      const msgLower = error.message.toLowerCase();
+      if (
+        (msgLower.includes('tanggal_ujian') || msgLower.includes('deadline_rt_rph')) &&
+        (cleanTanggalUjian || cleanDeadline)
+      ) {
+        throw new Error(
+          'Kolom jadwal ujian & deadline mapel belum ada di database. Silakan jalankan supabase/migrations/20261212_deadline_dan_akses.sql di Supabase SQL Editor.'
+        );
+      }
+      if (cleanNamaRapor && msgLower.includes('nama_rapor')) {
         throw new Error(
           'Kolom nama_rapor belum ada di database. Silakan jalankan supabase/migrations/20261210_mapel_nama_rapor.sql di Supabase SQL Editor.'
         );
@@ -429,6 +506,12 @@ export async function dbUpdateMapel(id: string, updates: Partial<MapelItem>): Pr
   if (cleanUpdates.nama_rapor !== undefined) {
     cleanUpdates.nama_rapor = cleanUpdates.nama_rapor.trim();
   }
+  if (cleanUpdates.tanggal_ujian !== undefined) {
+    cleanUpdates.tanggal_ujian = normalizeDateInput(cleanUpdates.tanggal_ujian);
+  }
+  if (cleanUpdates.deadline_rt_rph !== undefined) {
+    cleanUpdates.deadline_rt_rph = normalizeDeadlineInput(cleanUpdates.deadline_rt_rph);
+  }
   const {data, error} = await supabase
     .from(SB_TABLES.mapel)
     .update(cleanUpdates)
@@ -437,12 +520,32 @@ export async function dbUpdateMapel(id: string, updates: Partial<MapelItem>): Pr
     .single();
   if (error) {
     if (isMissingColumnError(error.message)) {
-      if (cleanUpdates.nama_rapor !== undefined && cleanUpdates.nama_rapor !== '') {
+      const msgLower = error.message.toLowerCase();
+      if (msgLower.includes('tanggal_ujian') || msgLower.includes('deadline_rt_rph')) {
+        if (
+          (cleanUpdates.tanggal_ujian !== undefined && cleanUpdates.tanggal_ujian !== '') ||
+          (cleanUpdates.deadline_rt_rph !== undefined && cleanUpdates.deadline_rt_rph !== '')
+        ) {
+          throw new Error(
+            'Kolom jadwal ujian & deadline mapel belum ada di database. Silakan jalankan supabase/migrations/20261212_deadline_dan_akses.sql di Supabase SQL Editor.'
+          );
+        }
+      }
+      if (
+        msgLower.includes('nama_rapor') &&
+        cleanUpdates.nama_rapor !== undefined &&
+        cleanUpdates.nama_rapor !== ''
+      ) {
         throw new Error(
           'Kolom nama_rapor belum ada di database. Silakan jalankan supabase/migrations/20261210_mapel_nama_rapor.sql di Supabase SQL Editor.'
         );
       }
-      const {nama_rapor: _ignored, ...restUpdates} = cleanUpdates;
+      const {
+        nama_rapor: _ignoredRapor,
+        tanggal_ujian: _ignoredTgl,
+        deadline_rt_rph: _ignoredDl,
+        ...restUpdates
+      } = cleanUpdates;
       const fallback = await supabase
         .from(SB_TABLES.mapel)
         .update(restUpdates)
@@ -489,12 +592,16 @@ export async function dbReorderMapel(orderedIds: string[]): Promise<void> {
 
 const PROFILE_BASE_COLS =
   'id, nama, role, kelas_wali, nomor_wa, pin_hash, gagal_login, terkunci, aktif';
-const PROFILE_FULL_COLS =
+const PROFILE_NIP_COLS =
   'id, nama, nip, role, kelas_wali, nomor_wa, pin_hash, gagal_login, terkunci, aktif';
+const PROFILE_FULL_COLS =
+  'id, nama, nip, role, kelas_wali, nomor_wa, pin_hash, gagal_login, terkunci, aktif, akses_override';
 const PROFILE_PUBLIC_BASE_COLS =
   'id, nama, role, kelas_wali, nomor_wa, gagal_login, terkunci, aktif';
-const PROFILE_PUBLIC_FULL_COLS =
+const PROFILE_PUBLIC_NIP_COLS =
   'id, nama, nip, role, kelas_wali, nomor_wa, gagal_login, terkunci, aktif';
+const PROFILE_PUBLIC_FULL_COLS =
+  'id, nama, nip, role, kelas_wali, nomor_wa, gagal_login, terkunci, aktif, akses_override';
 
 function normalizeDbProfileRow(
   row: Partial<DbProfileRow> & {id: string; nama: string; role: UserRole}
@@ -510,6 +617,7 @@ function normalizeDbProfileRow(
     gagal_login: Number(row.gagal_login ?? 0),
     terkunci: Boolean(row.terkunci),
     aktif: Boolean(row.aktif ?? true),
+    akses_override: normalizeAccountOverride(row.akses_override),
   };
 }
 
@@ -526,12 +634,15 @@ function normalizePublicProfileRow(
     gagal_login: Number(row.gagal_login ?? 0),
     terkunci: Boolean(row.terkunci),
     aktif: Boolean(row.aktif ?? true),
+    akses_override: normalizeAccountOverride(row.akses_override),
   };
 }
 
-export async function dbListProfilesWithMeta(
-  activeOnly = false
-): Promise<{rows: DbProfileRow[]; migration_required: boolean}> {
+export async function dbListProfilesWithMeta(activeOnly = false): Promise<{
+  rows: DbProfileRow[];
+  migration_required: boolean;
+  override_migration_required: boolean;
+}> {
   const supabase = requireSupabase();
   try {
     const rows = await fetchAllSupabaseRows<DbProfileRow>((from, to) => {
@@ -545,10 +656,30 @@ export async function dbListProfilesWithMeta(
     return {
       rows: rows.map((r) => normalizeDbProfileRow(r)),
       migration_required: false,
+      override_migration_required: false,
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
     if (isMissingColumnError(msg)) {
+      try {
+        const nipRows = await fetchAllSupabaseRows<DbProfileRow>((from, to) => {
+          let q = supabase.from(SB_TABLES.profiles).select(PROFILE_NIP_COLS);
+          if (activeOnly) q = q.eq('aktif', true);
+          return q
+            .order('role', {ascending: true})
+            .order('nama', {ascending: true})
+            .range(from, to);
+        });
+        return {
+          rows: nipRows.map((r) => normalizeDbProfileRow(r)),
+          migration_required: false,
+          override_migration_required: true,
+        };
+      } catch (innerErr) {
+        const innerMsg = innerErr instanceof Error ? innerErr.message : '';
+        if (!isMissingColumnError(innerMsg)) throw innerErr;
+      }
+
       const rows = await fetchAllSupabaseRows<DbProfileRow>((from, to) => {
         let q = supabase.from(SB_TABLES.profiles).select(PROFILE_BASE_COLS);
         if (activeOnly) q = q.eq('aktif', true);
@@ -560,6 +691,7 @@ export async function dbListProfilesWithMeta(
       return {
         rows: rows.map((r) => normalizeDbProfileRow(r)),
         migration_required: true,
+        override_migration_required: true,
       };
     }
     throw err;
@@ -580,6 +712,14 @@ export async function dbFindProfileById(id: string): Promise<DbProfileRow | null
     .maybeSingle();
   if (error) {
     if (isMissingColumnError(error.message)) {
+      const nipFallback = await supabase
+        .from(SB_TABLES.profiles)
+        .select(PROFILE_NIP_COLS)
+        .eq('id', id)
+        .maybeSingle();
+      if (!nipFallback.error) {
+        return nipFallback.data ? normalizeDbProfileRow(nipFallback.data as DbProfileRow) : null;
+      }
       const fallback = await supabase
         .from(SB_TABLES.profiles)
         .select(PROFILE_BASE_COLS)
@@ -637,7 +777,17 @@ export async function dbCreateProfile(payload: {
     .single();
   if (error) {
     if (isMissingColumnError(error.message)) {
-      if (cleanNip) {
+      if (error.message.toLowerCase().includes('akses_override')) {
+        const nipFallback = await supabase
+          .from(SB_TABLES.profiles)
+          .insert(insertRow)
+          .select(PROFILE_PUBLIC_NIP_COLS)
+          .single();
+        if (!nipFallback.error) {
+          return normalizePublicProfileRow(nipFallback.data as ProfilePublic);
+        }
+      }
+      if (cleanNip && error.message.toLowerCase().includes('nip')) {
         throw new Error(
           'Kolom nip belum ada di database. Silakan jalankan supabase/migrations/20261210_profile_nip.sql di Supabase SQL Editor.'
         );
@@ -673,6 +823,9 @@ export async function dbUpdateProfile(
   if (cleanUpdates.nip !== undefined) {
     cleanUpdates.nip = cleanUpdates.nip.trim();
   }
+  if (cleanUpdates.akses_override !== undefined) {
+    cleanUpdates.akses_override = normalizeAccountOverride(cleanUpdates.akses_override);
+  }
   const {data, error} = await supabase
     .from(SB_TABLES.profiles)
     .update(cleanUpdates)
@@ -681,12 +834,34 @@ export async function dbUpdateProfile(
     .single();
   if (error) {
     if (isMissingColumnError(error.message)) {
-      if (cleanUpdates.nip !== undefined && cleanUpdates.nip !== '') {
+      const msgLower = error.message.toLowerCase();
+      if (msgLower.includes('akses_override')) {
+        if (
+          cleanUpdates.akses_override &&
+          Object.keys(cleanUpdates.akses_override).length > 0
+        ) {
+          throw new Error(
+            'Kolom akses_override belum ada di database. Silakan jalankan supabase/migrations/20261212_deadline_dan_akses.sql di Supabase SQL Editor.'
+          );
+        }
+        const {akses_override: _ignoredOv, ...withoutOv} = cleanUpdates;
+        const nipFallback = await supabase
+          .from(SB_TABLES.profiles)
+          .update(withoutOv)
+          .eq('id', id)
+          .select(PROFILE_PUBLIC_NIP_COLS)
+          .single();
+        if (!nipFallback.error) {
+          invalidateProfileCache(id);
+          return normalizePublicProfileRow(nipFallback.data as ProfilePublic);
+        }
+      }
+      if (cleanUpdates.nip !== undefined && cleanUpdates.nip !== '' && msgLower.includes('nip')) {
         throw new Error(
           'Kolom nip belum ada di database. Silakan jalankan supabase/migrations/20261210_profile_nip.sql di Supabase SQL Editor.'
         );
       }
-      const {nip: _ignored, ...restUpdates} = cleanUpdates;
+      const {nip: _ignored, akses_override: _ignoredOv2, ...restUpdates} = cleanUpdates;
       const fallback = await supabase
         .from(SB_TABLES.profiles)
         .update(restUpdates)
